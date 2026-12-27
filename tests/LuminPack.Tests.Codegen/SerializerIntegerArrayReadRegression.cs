@@ -18,6 +18,7 @@ internal static class SerializerIntegerArrayReadRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
+        var noLocal = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadLocalIntegerRun"));
         var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
         var noRows = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadFreshFloatingPointRows"));
         var noFreshNumbers = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFreshFloatingPointArray"));
@@ -35,7 +36,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing,
+            foreach (var metadata in new[] { original, reduced, noLocal, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing,
                 noStringReader, noExistingStrings, noStringWriter, noAppend, original })
             {
                 bool intact = metadata != reduced;
@@ -51,6 +52,11 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Stale integer run capability in " + mode);
                 string all = string.Join("\n", generated);
                 int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
+                bool local = intact && metadata != noLocal;
+                if (all.Contains(".TryReadLocalIntegerRun<", StringComparison.Ordinal) != local ||
+                    all.Contains("stackalloc int[64]", StringComparison.Ordinal) != local ||
+                    all.Contains("stackalloc long[32]", StringComparison.Ordinal) != local)
+                    throw new InvalidOperationException("Incorrect local integer staging in " + mode);
                 if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (intact && metadata != noAppend))
                     throw new InvalidOperationException("Incorrect queue publication in " + mode);
                 int primitives = all.Split(".TryRentPrimitiveArray<", StringSplitOptions.None).Length - 1;

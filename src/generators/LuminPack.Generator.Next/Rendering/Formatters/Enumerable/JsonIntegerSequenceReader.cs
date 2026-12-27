@@ -21,20 +21,21 @@ internal static class JsonIntegerSequenceReader
         if (!JsonIntegerRunReader.Supports(set, type, element))
             return;
         var w = c.W;
+        int localSlots = JsonIntegerRunReader.LocalSlots(set, type, element);
         string exact = "(value is null || value.GetType() == typeof(" + type + ")) && ";
         if (sequenceInterface)
-            JsonIntegerRunReader.Lease(w, element, () => Interface(w, element));
+            JsonIntegerRunReader.Lease(w, element, () => Interface(w, element), localSlots: localSlots);
         else if (setInterface || kind == CollectionKind.HashSet)
         {
             string guard = setInterface ? "" : "(value is null || (value.GetType() == typeof(" + type +
                 ") && global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" +
                 element + ">.Default))) && ";
-            JsonIntegerRunReader.Lease(w, element, () => Set(w, element, setInterface), guard);
+            JsonIntegerRunReader.Lease(w, element, () => Set(w, element, setInterface), guard, localSlots: localSlots);
         }
         else if (kind == CollectionKind.Queue && c.QueueRefill)
-            JsonIntegerRunReader.Lease(w, element, () => Queue(w, type), exact);
+            JsonIntegerRunReader.Lease(w, element, () => Queue(w, type), exact, localSlots: localSlots);
         else if (kind == CollectionKind.Linked && LinkedListOwnerFile.CanReuseJsonNodes(c))
-            JsonIntegerRunReader.Lease(w, element, () => Linked(w, type), exact);
+            JsonIntegerRunReader.Lease(w, element, () => Linked(w, type), exact, localSlots: localSlots);
     }
 
     /// <summary>Refills exact mutable storage and replaces other implementations with a list.</summary>

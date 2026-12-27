@@ -34,6 +34,24 @@ internal static class JsonIntegerRunReader
         set.FindFormatter(GenericFormatterReuse.Real(scalar)) is { Definition: FormatterDefinitions.Scalar, Underlying: null } &&
         set.FindFormatter(collection)?.Supports("ReadJsonIntegerRun") == true;
 
+    /// <summary>Bounds the optional local integer storage to 256 bytes with a known element width.</summary>
+    /// <param name="set">The active formatter set.</param>
+    /// <param name="collection">The collection owner.</param>
+    /// <param name="scalar">The element spelling in the generated source.</param>
+    /// <returns>The local slot count, or zero for the existing lease.</returns>
+    internal static int LocalSlots(SharedFormatterSet set, string collection, string scalar)
+    {
+        if (set.Options is not { Net8: true, Unity: false, CSharpVersion: >= 1100 } ||
+            set.FindFormatter(collection)?.Supports("ReadJsonLocalIntegers") != true)
+            return 0;
+        return scalar switch
+        {
+            "int" or "uint" or "short" or "ushort" or "byte" or "sbyte" => 64,
+            "long" or "ulong" => 32,
+            _ => 0
+        };
+    }
+
     /// <summary>Publishes a complete array with the owner's exact storage and version behavior.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="set">The framework formatter set.</param>
@@ -43,7 +61,7 @@ internal static class JsonIntegerRunReader
     internal static void Emit(CodeWriter w, SharedFormatterSet set, string collection, string scalar, ContiguousShape shape)
     {
         if (Supports(set, collection, scalar))
-            Lease(w, scalar, () => Publish(w, collection, scalar, shape));
+            Lease(w, scalar, () => Publish(w, collection, scalar, shape), localSlots: LocalSlots(set, collection, scalar));
         else if (GenericFormatterReuse.Real(scalar) is "float" or "double" &&
             set.FindFormatter(collection)?.Supports("ReadJsonFloatingPointRun") == true &&
             set.FindFormatter(GenericFormatterReuse.Real(scalar)) is { Definition: FormatterDefinitions.Scalar, Underlying: null })
@@ -122,20 +140,35 @@ internal static class JsonIntegerRunReader
     /// <param name="guard">A runtime restriction to check before consuming the input.</param>
     /// <param name="profile">The profile parameter in the generated reader.</param>
     /// <param name="operation">The verified runtime entry point.</param>
+    /// <param name="localSlots">Number of private integer slots available before the lease, or zero.</param>
     internal static void Lease(CodeWriter w, string scalar, Action publish, string guard = "", string profile = "TLuminProfile",
-        string operation = "TryRentIntegerArray")
+        string operation = "TryRentIntegerArray", int localSlots = 0)
     {
-        w.Line("if (" + guard + "reader." + operation + "<" + profile + ", " + scalar + ">(out var runBuffer, out int runCount))");
+        string arguments = "<" + profile + ", " + scalar + ">";
+        if (localSlots != 0)
+        {
+            w.Line("global::System.Span<" + scalar + "> localRun = stackalloc " + scalar + "[" + localSlots + "];");
+            w.Line(scalar + "[] runBuffer = null!;");
+            w.Line("if (" + guard + "(reader.TryReadLocalIntegerRun" + arguments + "(localRun, out int runCount) ||");
+            w.Line("    reader." + operation + arguments + "(out runBuffer, out runCount)))");
+        }
+        else
+            w.Line("if (" + guard + "reader." + operation + arguments + "(out var runBuffer, out int runCount))");
         w.Open();
         w.Line("try");
         w.Open();
-        w.Line("var run = new global::System.ReadOnlySpan<" + scalar + ">(runBuffer, 0, runCount);");
+        string span = "global::System.ReadOnlySpan<" + scalar + ">";
+        if (localSlots != 0)
+            w.Line(span + " run = runBuffer is null ? localRun.Slice(0, runCount) : new " + span + "(runBuffer, 0, runCount);");
+        else
+            w.Line("var run = new " + span + "(runBuffer, 0, runCount);");
         publish();
         w.Line("return;");
         w.Close();
         w.Line("finally");
         w.Open();
-        w.Line("global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(runBuffer);");
+        string release = "global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(runBuffer);";
+        w.Line(localSlots != 0 ? "if (runBuffer is not null) " + release : release);
         w.Close();
         w.Close();
     }

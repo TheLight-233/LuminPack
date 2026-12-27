@@ -23,10 +23,57 @@ public ref partial struct LuminPackJsonReader
     {
         storage = null!;
         count = 0;
-        if (typeof(T) != typeof(int) && typeof(T) != typeof(long) && typeof(T) != typeof(uint) && typeof(T) != typeof(ulong) &&
-            typeof(T) != typeof(sbyte) && typeof(T) != typeof(byte) && typeof(T) != typeof(short) && typeof(T) != typeof(ushort))
+        if (!IsIntegerRunElement<T>())
             return false;
         return TryRentCompactArray<TOptions, T>(out storage, out count);
+    }
+
+    /// <summary>Recognizes the exact integer elements accepted by the compact run reader.</summary>
+    /// <typeparam name="T">The generated element type.</typeparam>
+    /// <returns>Whether the integer reader can store directly into this element type.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsIntegerRunElement<T>() =>
+        typeof(T) == typeof(int) || typeof(T) == typeof(long) || typeof(T) == typeof(uint) || typeof(T) == typeof(ulong) ||
+        typeof(T) == typeof(sbyte) || typeof(T) == typeof(byte) || typeof(T) == typeof(short) || typeof(T) == typeof(ushort);
+
+    /// <summary>Checks a complete compact integer array in private local storage before publishing the cursor.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <typeparam name="T">The exact built-in integer type.</typeparam>
+    /// <param name="scratch">Private staging slots, which may be modified even on a miss.</param>
+    /// <param name="count">The number of complete staged values, or zero on failure.</param>
+    /// <returns>True after validating and consuming the closing bracket. A miss leaves the reader unchanged.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadLocalIntegerRun<TOptions, T>(scoped Span<T> scratch, out int count)
+        where TOptions : struct, ILuminPackOptions where T : unmanaged
+    {
+        count = 0;
+        bool strict = IsBuiltInStrictJson<TOptions>();
+        if (!IsIntegerRunElement<T>() || scratch.Length is 0 or > 64 ||
+            (!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
+            CurrentTokenType != JsonTokenType.ArrayStart || Depth <= 0 ||
+            (strict && (GrammarState != JsonStateValueOrEnd || IsCurrentContainerObject())) ||
+            !HasArrayCapacityInput<TOptions>(2))
+            return false;
+
+        // Each integer needs a digit and a delimiter. A closing bracket in this window
+        // guarantees that a valid compact run fits, even in a much larger enclosing document.
+        int width = default(TOptions).JsonByteCount(1);
+        int window = 2 * scratch.Length * width;
+        if (Buffer.Length - Position > window)
+        {
+            var prefix = Buffer.Slice(Position, window);
+            if (width == 1 ? !prefix.Contains((byte)']') : !MemoryMarshal.Cast<byte, char>(prefix).Contains(']'))
+                return false;
+        }
+        if (Buffer.Overlaps(MemoryMarshal.AsBytes(scratch)))
+            return false;
+        bool complete = width == 1
+            ? TryStageIntegerRun<byte, T, byte>(scratch, out count)
+            : TryStageIntegerRun<char, T, byte>(scratch, out count);
+        if (complete && strict)
+            GrammarState = JsonStateAfterValue;
+        return complete;
     }
 
     /// <summary>Stages a complete compact array of Booleans or nullable integral or Boolean values.</summary>
@@ -156,6 +203,28 @@ public ref partial struct LuminPackJsonReader
     private bool TryRentIntegerArrayCore<TCodeUnit, T, TDigits>(int capacity, out T[] storage, out int count)
         where TCodeUnit : unmanaged
     {
+        var rented = ArrayPool<T>.Shared.Rent(capacity);
+        if (TryStageIntegerRun<TCodeUnit, T, TDigits>(rented, out count))
+        {
+            storage = rented;
+            return true;
+        }
+        ArrayPool<T>.Shared.Return(rented);
+        storage = null!;
+        return false;
+    }
+
+    /// <summary>Decodes into private storage and commits the cursor only after the closing bracket.</summary>
+    /// <typeparam name="TCodeUnit">The document character width.</typeparam>
+    /// <typeparam name="T">The checked primitive or nullable element type.</typeparam>
+    /// <typeparam name="TDigits">Whether to use scalar digits or wide decimal blocks.</typeparam>
+    /// <param name="destination">The local or rented staging span.</param>
+    /// <param name="count">The completed element count, or zero on failure.</param>
+    /// <returns>Whether every element and its delimiter were valid.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryStageIntegerRun<TCodeUnit, T, TDigits>(scoped Span<T> destination, out int count)
+        where TCodeUnit : unmanaged
+    {
         int step = Unsafe.SizeOf<TCodeUnit>();
         int position = Position;
         int limit = Buffer.Length - step;
@@ -171,9 +240,8 @@ public ref partial struct LuminPackJsonReader
             typeof(T) == typeof(int?) || typeof(T) == typeof(long?) || typeof(T) == typeof(short?) || typeof(T) == typeof(sbyte?);
         ulong maximum = (signed ? (ulong)long.MaxValue : ulong.MaxValue) >> (8 * (8 - width));
         ref byte source = ref MemoryMarshal.GetReference(Buffer);
-        var rented = ArrayPool<T>.Shared.Rent(capacity);
         int index = 0;
-        while (index < rented.Length && position <= limit)
+        while (index < destination.Length && position <= limit)
         {
             int unit = LoadPlainNumberCodeUnit(ref source, position, step);
             if (boolean || (optional && unit == 'n'))
@@ -184,7 +252,7 @@ public ref partial struct LuminPackJsonReader
                 ulong prefix = step == 1 ? LuminPackReader.Read<uint>(ref literal) : LuminPackReader.Read<ulong>(ref literal);
                 position += 4 * step;
                 if (typeof(T) != typeof(bool) && prefix == (step == 1 ? 0x6C6C756EUL : 0x006C006C0075006EUL))
-                    rented[index++] = default!;
+                    destination[index++] = default!;
                 else if (boolean)
                 {
                     bool value = prefix == (step == 1 ? 0x65757274UL : 0x0065007500720074UL);
@@ -196,9 +264,9 @@ public ref partial struct LuminPackJsonReader
                         position += step;
                     }
                     if (typeof(T) == typeof(bool))
-                        Unsafe.As<T, bool>(ref rented[index++]) = value;
+                        Unsafe.As<T, bool>(ref destination[index++]) = value;
                     else
-                        Unsafe.As<T, bool?>(ref rented[index++]) = value;
+                        Unsafe.As<T, bool?>(ref destination[index++]) = value;
                 }
                 else
                     break;
@@ -302,7 +370,7 @@ public ref partial struct LuminPackJsonReader
                 if (number > maximum + (negative ? 1UL : 0UL))
                     break;
                 ulong bits = negative ? unchecked(0UL - number) : number;
-                ref T slot = ref rented[index++];
+                ref T slot = ref destination[index++];
                 if (optional)
                     StoreOptionalInteger(ref slot, bits);
                 else if (Unsafe.SizeOf<T>() == sizeof(int))
@@ -323,13 +391,10 @@ public ref partial struct LuminPackJsonReader
             Position = position;
             Depth--;
             CurrentTokenType = JsonTokenType.ArrayEnd;
-            storage = rented;
             count = index;
             return true;
         }
     Fallback:
-        ArrayPool<T>.Shared.Return(rented);
-        storage = null!;
         count = 0;
         return false;
     }

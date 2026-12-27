@@ -431,7 +431,7 @@ internal static class StackOwnerFile
                         {
                             w.Line("value = new " + sequence + "(runCount);");
                             w.Line("global::LuminPack.Code.LuminPackCollectionAccess.RestoreStackFromTop(value, run);");
-                        });
+                        }, localSlots: JsonIntegerRunReader.LocalSlots(set, sequence, scalar));
                     }
                     StackJsonStaging.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: false,
                         bulkRestore: contract?.Supports("RestoreStackFromTop") == true);

@@ -102,6 +102,11 @@ public sealed class JsonIntegerArrayReadTest
     /// <param name="range">Values covering both ends and zero.</param>
     private static void Check<T>(T[] range) where T : unmanaged
     {
+        string shortRun = "[" + string.Join(",", range.Select(item => System.Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture))) + "]";
+        VerifyLocal<StrictUtf8, T>(Encoding.UTF8, shortRun, range);
+        VerifyLocal<TestStrictUtf16Length, T>(Encoding.Unicode, shortRun, range);
+        VerifyLocal<LuminPackUtf8TokenOptions, T>(Encoding.UTF8, shortRun, range);
+        VerifyLocal<LuminPackUtf16LengthOptions, T>(Encoding.Unicode, shortRun, range);
         T[] items = Enumerable.Range(0, 33).Select(i => range[i % range.Length]).ToArray();
         string text = "[" + string.Join(",", items.Select(item => System.Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture))) + "]";
         VerifyRun<LuminPackUtf8LengthOptions, T>(Encoding.UTF8, text, items);
@@ -112,6 +117,62 @@ public sealed class JsonIntegerArrayReadTest
         VerifyRun<TestStrictUtf16Length, T>(Encoding.Unicode, text, items);
         VerifyRun<LuminPackFixedOptions<TestStrictUtf8Token>, T>(Encoding.UTF8, text, items);
         VerifyRun<TestStrictUtf16Token, T>(Encoding.Unicode, text, items);
+    }
+
+    /// <summary>Reads into a private local window surrounded by canaries, then consumes the next element.</summary>
+    /// <typeparam name="TOptions">The compiled reader profile.</typeparam>
+    /// <typeparam name="T">The exact integer element type.</typeparam>
+    /// <param name="encoding">The document encoding.</param>
+    /// <param name="text">A complete nested integer array.</param>
+    /// <param name="expected">The exact expected values.</param>
+    private static void VerifyLocal<TOptions, T>(Encoding encoding, string text, T[] expected)
+        where TOptions : struct, ILuminPackOptions where T : unmanaged
+    {
+        byte[] data = [0xFF, .. encoding.GetBytes("[" + text + ",17]"), 0xFF];
+        ReadOnlySpan<byte> input = data.AsSpan(1, data.Length - 2);
+        var reader = new LuminPackJsonReader(ref input, null);
+        reader.TryConsumeArrayStart<TOptions>();
+        Assert.True(reader.Read<TOptions>());
+        Span<T> scratch = stackalloc T[66];
+        scratch.Fill(expected[1]);
+        Assert.True(reader.TryReadLocalIntegerRun<TOptions, T>(scratch[1..^1], out int count));
+        Assert.Equal(expected, scratch.Slice(1, count).ToArray());
+        Assert.Equal(expected[1], scratch[0]);
+        Assert.Equal(expected[1], scratch[count + 1]);
+        Assert.Equal(expected[1], scratch[^1]);
+        Assert.Equal(encoding.GetByteCount("[" + text), reader.Position);
+        Assert.Equal(1, reader.Depth);
+        Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayEnd, reader.CurrentTokenType);
+        if (default(TOptions).TracksJsonGrammar())
+            Assert.Equal(LuminPackJsonReader.JsonStateAfterValue, reader.GrammarState);
+        Assert.True(reader.Read<TOptions>());
+        Assert.Equal(17, reader.Read<int, TOptions>());
+        reader.ConsumeArrayEnd<TOptions>();
+        Assert.Equal(0, reader.Depth);
+    }
+
+    /// <summary>Overlapping input, invalid tokens and insufficient private storage leave the opening state intact.</summary>
+    [Fact]
+    public void LocalIntegersRejectAliasesAndInvalidOrLongRuns()
+    {
+        var scratch = new int[64];
+        foreach (string json in new[] { "[1,2,3]", "[1,2,", "[1,2,]", "[1,-]", "[0,01]", "[1,2147483648]", "[1,1.5]", "[1,[]]" })
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            ReadOnlySpan<byte> input = bytes;
+            var reader = new LuminPackJsonReader(ref input, null);
+            reader.TryConsumeArrayStart<StrictUtf8>();
+            int capacity = json == "[1,2,3]" ? 2 : scratch.Length;
+            Assert.False(reader.TryReadLocalIntegerRun<StrictUtf8, int>(scratch.AsSpan(0, capacity), out int count));
+            Assert.Equal(0, count);
+            Assert.False(reader.TryReadLocalIntegerRun<StrictUtf8, byte>(bytes, out _));
+            Assert.False(reader.TryReadLocalIntegerRun<StrictUtf8, float>(new float[8], out _));
+            Assert.Equal(json, Encoding.UTF8.GetString(bytes));
+            Assert.Equal(1, reader.Position);
+            Assert.Equal(1, reader.Depth);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
+            Assert.Equal(LuminPackJsonReader.JsonStateValueOrEnd, reader.GrammarState);
+        }
     }
 
     /// <summary>Checks the cursor, depth, initialized elements and trailing sibling.</summary>
@@ -348,6 +409,7 @@ public sealed class JsonIntegerArrayReadTest
             reader.Depth = depth;
             reader.ObjectContainerBits = kinds;
             reader.GrammarState = state;
+            Assert.False(reader.TryReadLocalIntegerRun<StrictUtf8, int>(new int[64], out _));
             Assert.False(reader.TryRentIntegerArray<StrictUtf8, int>(out var storage, out int count));
             Assert.Null(storage);
             Assert.Equal(0, count);
