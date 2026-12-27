@@ -343,6 +343,26 @@ internal static class FormatterCapabilities
         if (definition.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
         {
             string concrete = named.Name.StartsWith("IImmutable", StringComparison.Ordinal) ? named.Name.Substring(1) : named.Name;
+            if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                concrete is "ImmutableList" or "ImmutableStack" or "ImmutableQueue")
+            {
+                if (FormatterRuntimeTraits.HasJsonStringLiteral(compilation))
+                    result.Add("ReadJsonStringLiteral");
+                if (FormatterRuntimeTraits.HasStrictJsonProfile(compilation))
+                    result.Add("StrictJsonTextCandidate");
+                bool chain = concrete is "ImmutableStack" or "ImmutableQueue";
+                if (FormatterRuntimeTraits.HasMatchingJsonStrings(compilation, chain))
+                    result.Add(chain ? "MatchJsonStack" : "MatchJsonSpan");
+                if (!chain)
+                {
+                    var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(named.TypeArguments[0]);
+                    if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span) &&
+                        FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing: true))
+                        result.Add("ReadJsonTextSuffix");
+                }
+                if (concrete == "ImmutableQueue" && FormatterImmutableTraits.HasTextQueueFactory(compilation))
+                    result.Add("ImmutableTextQueueConstruction");
+            }
             if (concrete == "ImmutableList" && modern && !unity &&
                 named.TypeArguments[0].SpecialType == SpecialType.System_String &&
                 FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))

@@ -313,13 +313,9 @@ public ref partial struct LuminPackJsonReader
     public bool TryReadNextStringLiteral<TOptions>(out ReadOnlySpan<char> literal) where TOptions : struct, ILuminPackOptions
     {
         literal = default;
-        if (!CanUseUtf16Runs<TOptions>() || CurrentTokenType is not (JsonTokenType.ArrayStart or JsonTokenType.None) ||
-            Depth <= 0 || IsCurrentContainerObject())
+        if (!CanSelectArrayLiteral<TOptions>())
             return false;
         bool first = CurrentTokenType == JsonTokenType.ArrayStart;
-        if (IsBuiltInStrictJson<TOptions>() && GrammarState != (first ? JsonStateValueOrEnd : JsonStateAfterValue))
-            return false;
-
         int offset = first ? 1 : 2;
         long remaining = Remaining;
         if (remaining < (offset + 1) * sizeof(char) || remaining > Buffer.Length ||
@@ -336,6 +332,23 @@ public ref partial struct LuminPackJsonReader
             GrammarState = JsonStateAfterValue;
         CompleteValue();
         return true;
+    }
+
+    /// <summary>Checks the array context before probing an opening quote or a comma and quote.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="includeUtf8">Whether the caller also implements a checked UTF-8 probe.</param>
+    /// <returns>Whether a complete adjacent literal may be selected without a grammar transition.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool CanSelectArrayLiteral<TOptions>(bool includeUtf8 = false) where TOptions : struct, ILuminPackOptions
+    {
+        if (!CanUseUtf16Runs<TOptions>() && !(includeUtf8 && UseUtf8StringScan && BitConverter.IsLittleEndian &&
+            (CanStageCollection<TOptions>(includeTokens: true) || IsBuiltInStrictJson<TOptions>()) &&
+            default(TOptions).JsonByteCount(1) == 1))
+            return false;
+        if (CurrentTokenType is not (JsonTokenType.ArrayStart or JsonTokenType.None) || Depth <= 0 || IsCurrentContainerObject())
+            return false;
+        return !IsBuiltInStrictJson<TOptions>() ||
+            GrammarState == (CurrentTokenType == JsonTokenType.ArrayStart ? JsonStateValueOrEnd : JsonStateAfterValue);
     }
 
     /// <summary>Restricts native string runs to known codecs with no observable profile calls.</summary>

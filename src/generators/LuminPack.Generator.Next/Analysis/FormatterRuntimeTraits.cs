@@ -643,11 +643,32 @@ internal static class FormatterRuntimeTraits
     /// <param name="indexed">Whether the list loop supplies an initial index.</param>
     /// <returns>Whether the reader accepts that destination and returns the completed count.</returns>
     internal static bool HasJsonStringRunReader(Compilation compilation, INamedTypeSymbol? destination,
-        bool existing = false, bool indexed = false)
+        bool existing = false, bool indexed = false) =>
+        HasJsonRunReader(compilation, existing ? "ReadExistingStringRun" : "ReadFreshStringRun", destination, RefKind.None, indexed);
+
+    /// <summary>Checks a verified contiguous or stack prefix against the exact runtime reader.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="chain">Whether the caller advances an immutable forward chain by reference.</param>
+    /// <returns>Whether the reader accepts the candidate type and returns a completed count.</returns>
+    internal static bool HasMatchingJsonStrings(Compilation compilation, bool chain)
+    {
+        var type = compilation.GetTypeByMetadataName(chain ? "System.Collections.Immutable.ImmutableStack`1" : "System.ReadOnlySpan`1");
+        return HasJsonRunReader(compilation, chain ? "ReadMatchingStackRun" : "ReadMatchingStringRun",
+            type?.Construct(compilation.GetSpecialType(SpecialType.System_String)), chain ? RefKind.Ref : RefKind.None, false);
+    }
+
+    /// <summary>Checks a profile-aware run reader against the selected storage and return type.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="operation">The expected instance method.</param>
+    /// <param name="destination">The exact closed storage type.</param>
+    /// <param name="storage">The passing mode of the first parameter.</param>
+    /// <param name="indexed">Whether a second integer argument is required.</param>
+    /// <returns>Whether the runtime exposes the required overload.</returns>
+    private static bool HasJsonRunReader(Compilation compilation, string operation, INamedTypeSymbol? destination,
+        RefKind storage, bool indexed)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
-        string operation = existing ? "ReadExistingStringRun" : "ReadFreshStringRun";
         return options != null && destination != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
                 ReturnType.SpecialType: SpecialType.System_Int32 } &&
@@ -655,7 +676,7 @@ internal static class FormatterRuntimeTraits
             (!indexed || method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 }) &&
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
-            method.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, destination)) == true;
+            method.Parameters[0].RefKind == storage && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, destination)) == true;
     }
 
     /// <summary>Checks the floating-point row reader and its generic staging span.</summary>

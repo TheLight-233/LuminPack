@@ -72,9 +72,9 @@ public static partial class LuminPackCollectionAccess
             LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, index)));
     }
 
-    /// <summary>Checks the queue constructor and its two stack arguments for each closed scalar type.</summary>
+    /// <summary>Checks the queue constructor and its two stack arguments for each closed element type.</summary>
     /// <typeparam name="T">The queue element type.</typeparam>
-    private static class ImmutableFrontQueue<T> where T : unmanaged
+    private static class ImmutableFrontQueue<T>
     {
         internal static readonly bool Available = Probe();
 
@@ -93,7 +93,7 @@ public static partial class LuminPackCollectionAccess
                 return false;
             try
             {
-                var front = ImmutableStack<T>.Empty.Push(default).Push(default);
+                var front = ImmutableStack<T>.Empty.Push(default!).Push(default!);
                 var queue = Wrap(front, ImmutableStack<T>.Empty);
                 return TryGetImmutableQueueStacks(queue, out var forwards, out var backwards) &&
                     ReferenceEquals(front, forwards) && backwards is { IsEmpty: true } &&
@@ -121,6 +121,24 @@ public static partial class LuminPackCollectionAccess
         if (ImmutableQueueConstructor<T>.Build is { } build)
             return build(items, count);
         return ImmutableQueue.Create(new ReadOnlySpan<T>(items, 0, count));
+    }
+
+    /// <summary>Links the changed prefix of a text queue to a verified forward suffix when supported.</summary>
+    /// <param name="items">All decoded strings in queue order.</param>
+    /// <param name="count">The number of decoded strings.</param>
+    /// <param name="prefix">The number of strings through the last changed slot.</param>
+    /// <param name="suffix">A fully verified immutable tail of the same length, or null to rebuild.</param>
+    /// <returns>A queue in input order that never retains the staging array.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ImmutableQueue<string> CreateImmutableTextQueue(string[] items, int count, int prefix, ImmutableStack<string>? suffix)
+    {
+        if (prefix <= 0 || prefix >= count || count > items.Length || suffix is not { IsEmpty: false } ||
+            !ImmutableFrontQueue<string>.Available)
+            return CreateImmutableQueue(items, count);
+
+        while (prefix != 0)
+            suffix = suffix.Push(items[--prefix]);
+        return ImmutableFrontQueue<string>.Wrap(suffix, ImmutableStack<string>.Empty);
     }
 
     /// <summary>Binds one loop over the private stack and queue constructors for each closed element type.</summary>

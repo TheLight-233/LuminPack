@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.Immutable;
+using System.Text;
 using LuminPack;
 using LuminPack.Option;
 using Xunit;
@@ -197,6 +198,117 @@ public sealed class ImmutableTextSequenceTest
         LuminPackSerializer.DeserializeJson("[\"first\",null]", ref list);
         Assert.Equal(new string?[] { "first", null }, list);
     }
+
+    /// <summary>Checks exact lengths, prefix replay, list seeding and valid suffixes through both encodings.</summary>
+    [Fact]
+    public void JsonTextEditsPreserveTheCandidateAndOnlyShareVerifiedNodes()
+    {
+        Check<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        Check<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+        Check<LuminPackUtf8TokenOptions>(Encoding.UTF8);
+        Check<LuminPackUtf16TokenOptions>(Encoding.Unicode);
+        Check<LuminPackOptions<LuminPackUtf16LengthStrings, LuminPackGeneralFormat, LuminPackDefaultDepth, LuminPackStrictJson>>(Encoding.Unicode);
+        Check<LuminPackOptions<LuminPackUtf8LengthStrings, LuminPackGeneralFormat, LuminPackDefaultDepth, LuminPackStrictJson>>(Encoding.UTF8);
+
+        static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            foreach (int length in new[] { 1, 2, 8, 15, 16, 257, 4096, 4097 })
+            {
+                string?[] source = Enumerable.Range(0, length).Select(i => i % 11 == 5 ? null : $"s-{i}").ToArray();
+                var list = ImmutableList.CreateRange(source);
+                var stack = ImmutableStack.CreateRange(source.Reverse());
+                var queue = ImmutableQueue.CreateRange(source);
+
+                string?[] first = source.ToArray();
+                first[0] = "change-\u4e2d";
+                string?[] two = first.ToArray();
+                two[Math.Min(length - 1, 1)] = "second-\\\"";
+                string?[] middle = source.ToArray();
+                middle[length / 2] = "";
+                foreach (var text in new[] { source, first, two, middle, source[..^1], [.. source, null], [.. first, "more"] })
+                {
+                    var data = encoding.GetBytes(LuminPackSerializer.SerializeJson(text));
+                    IImmutableList<string?> resultList = list;
+                    IImmutableStack<string?> resultStack = stack;
+                    IImmutableQueue<string?> resultQueue = queue;
+                    LuminPackSerializer.DeserializeJson<IImmutableList<string?>, TOptions>(data, ref resultList);
+                    LuminPackSerializer.DeserializeJson<IImmutableStack<string?>, TOptions>(data, ref resultStack);
+                    LuminPackSerializer.DeserializeJson<IImmutableQueue<string?>, TOptions>(data, ref resultQueue);
+                    Assert.Equal(text, resultList);
+                    Assert.Equal(text, resultStack);
+                    Assert.Equal(text, resultQueue);
+                    if (ReferenceEquals(text, source) && length <= 4096)
+                    {
+                        Assert.Same(list, resultList);
+                        Assert.Same(stack, resultStack);
+                    }
+                    if (ReferenceEquals(text, first) && length > 1)
+                    {
+                        Assert.Same(stack.Pop(), resultStack.Pop());
+                        if (length <= 4096)
+                            Assert.Same(list[1], resultList[1]);
+                    }
+                }
+                Assert.Equal(source, list);
+                Assert.Equal(source, stack);
+                Assert.Equal(source, queue);
+            }
+        }
+    }
+
+    /// <summary>Exercises replay on early close and rejects incomplete edits before publishing a result.</summary>
+    [Fact]
+    public void JsonFailuresLeaveTheOriginalSequencePublished()
+    {
+        var source = Values();
+        var list = ImmutableList.CreateRange(source);
+        var stack = ImmutableStack.CreateRange(source.Reverse());
+        var queue = ImmutableQueue.CreateRange(source);
+        foreach (var prefix in new[] { source, [.. source.Take(24)], ["x", "y", .. source.Skip(2)] })
+        {
+            string unfinished = LuminPackSerializer.SerializeJson(prefix)[..^1];
+            foreach (string document in new[] { unfinished, unfinished + ",\"bad\\u00XZ\"]", unfinished + ",\"unfinished" })
+            {
+                var currentList = list;
+                var currentQueue = queue;
+                var currentStack = stack;
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(document, ref currentList));
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(document, ref currentStack));
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(document, ref currentQueue));
+                Assert.Same(list, currentList);
+                Assert.Same(stack, currentStack);
+                Assert.Same(queue, currentQueue);
+            }
+        }
+    }
+
+#if NET10_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks the front-only queue path separately from ordinary split queue enumeration.</summary>
+    [Fact]
+    public void JsonQueueRetainsTheForwardTailOnlyAtExactLength()
+    {
+        var source = Values();
+        var queue = global::LuminPack.Code.LuminPackCollectionAccess.CreateImmutableQueue(source, source.Length);
+        if (!global::LuminPack.Code.LuminPackCollectionAccess.TryGetImmutableQueueTraversal(queue, out var before, out var back, out _) ||
+            !back!.IsEmpty)
+            return;
+        var changed = source.ToArray();
+        changed[0] = "new";
+        var result = queue;
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(changed), ref result);
+        Assert.Equal(changed, result);
+        Assert.Equal(source, queue);
+        if (global::LuminPack.Code.LuminPackCollectionAccess.TryGetImmutableQueueTraversal(result, out var after, out back, out _) &&
+            back!.IsEmpty && global::System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled)
+            Assert.Same(before!.Pop(), after!.Pop());
+        result = queue;
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(changed[..^1]), ref result);
+        Assert.Equal(changed[..^1], result);
+        result = queue.Enqueue("back");
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(source), ref result);
+        Assert.Equal(source, result);
+    }
+#endif
 
     /// <summary>Builds a mixed text prefix with repeated, compact and non-Latin characters.</summary>
     /// <returns>A top-first wire sequence.</returns>

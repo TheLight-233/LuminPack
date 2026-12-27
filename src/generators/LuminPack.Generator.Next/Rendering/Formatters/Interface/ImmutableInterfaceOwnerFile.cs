@@ -221,26 +221,30 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("ref var first = ref " + c.Memory + ".NullRef<" + c.Scalar + ">();");
         w.Line("try");
         w.Open();
-        w.Line("if (reader.Read<TLuminProfile>())");
-        w.Open();
-        w.Line("do");
-        w.Open();
-        w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
-        w.Line("    break;");
-        w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd)");
-        w.Line("    continue;");
         if (textRun)
-            ReadJsonTextItem(c, family, owner, pool);
-        else if (family == "ImmutableList" && integerRead != null)
-            w.Line(c.Scalar + " item = " + integerRead + ";");
+            BeginJsonTextLoop(c, family, reader, owner, pool);
         else
         {
-            w.Line(c.Scalar + " item = default!;");
-            w.Line(owner + ".Read<TLuminProfile>(ref reader, ref item);");
+            w.Line("if (reader.Read<TLuminProfile>())");
+            w.Open();
+            w.Line("do");
+            w.Open();
+            w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
+            w.Line("    break;");
+            w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd)");
+            w.Line("    continue;");
+            if (family == "ImmutableList" && integerRead != null)
+                w.Line(c.Scalar + " item = " + integerRead + ";");
+            else
+            {
+                w.Line(c.Scalar + " item = default!;");
+                w.Line(owner + ".Read<TLuminProfile>(ref reader, ref item);");
+            }
         }
         w.Line("if (count == capacity)");
         w.Open();
-        w.Line("var larger = " + pool + ".Rent(count == 0 ? 16 : checked(count * 2));");
+        string initial = textRun && family == "ImmutableList" ? "(same ? candidate!.Count : 16)" : "16";
+        w.Line("var larger = " + pool + ".Rent(count == 0 ? " + initial + " : checked(count * 2));");
         w.Line("if (items is not null)");
         w.Open();
         w.Line("global::System.Array.Copy(items, larger, count);");
@@ -252,8 +256,11 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Close();
         w.Line(c.Memory + ".Add(ref first, (nint)(uint)count++) = item;");
         w.Close();
-        w.Line("while (reader.Read<TLuminProfile>());");
-        w.Close();
+        if (!textRun)
+        {
+            w.Line("while (reader.Read<TLuminProfile>());");
+            w.Close();
+        }
         w.Line("if (count == 0)");
         w.Open();
         w.Line("value = " + concrete + ".Empty;");
@@ -280,16 +287,11 @@ internal static partial class ImmutableInterfaceOwnerFile
         else if (linear)
         {
             if (textRun)
-            {
-                w.Line("if (same && " + (family == "ImmutableList" ? "count == candidate!.Count" : "remaining!.IsEmpty") + " &&");
-                w.Line("    reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
-                w.Open();
-                w.Line("value = candidate!;");
-                w.Line("return;");
-                w.Close();
-            }
+                FinishJsonText(c, family, reader, pool, weak);
             if (family == "ImmutableStack")
-                BuildStack(c, "count");
+                BuildStack(c, textRun ? "share ? prefix : count" : "count", textRun);
+            else if (textRun && family == "ImmutableQueue" && c.Supports("ImmutableTextQueueConstruction"))
+                w.Line("value = global::LuminPack.Code.LuminPackCollectionAccess.CreateImmutableTextQueue(items!, count, prefix, share ? suffix : null);");
             else if (family == "ImmutableQueue" && c.Supports("ImmutableQueueConstruction"))
                 w.Line("value = global::LuminPack.Code.LuminPackCollectionAccess.CreateImmutableQueue(items!, count);");
             else if (family == "ImmutableList" && c.Supports("ImmutableListConstruction"))
@@ -297,7 +299,7 @@ internal static partial class ImmutableInterfaceOwnerFile
             else
                 w.Line("value = " + Namespace + family + ".Create(" + c.Marshal + ".CreateReadOnlySpan(ref first, count));");
             if (textRun)
-                w.Line("if (track && count >= 16 && reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd) " + weak + ".SetTarget((" + concrete + ")value);");
+                w.Line("if (remember && reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd) " + weak + ".SetTarget((" + concrete + ")value);");
         }
         else
             w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateFrameworkImmutableHashSet(items!, count);");
@@ -851,10 +853,11 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <summary>Builds stack.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     /// <param name="count">The number of items to process.</param>
-    private static void BuildStack(EnumerableOwnerContext c, string count)
+    /// <param name="share">Whether a completely verified text suffix is available.</param>
+    private static void BuildStack(EnumerableOwnerContext c, string count, bool share = false)
     {
         var w = c.W;
-        w.Line("var stack = " + Namespace + "ImmutableStack<" + c.Scalar + ">.Empty;");
+        w.Line("var stack = " + (share ? "share ? suffix! : " : "") + Namespace + "ImmutableStack<" + c.Scalar + ">.Empty;");
         w.Line("int index = " + count + ";");
         w.Line("do");
         w.Open();

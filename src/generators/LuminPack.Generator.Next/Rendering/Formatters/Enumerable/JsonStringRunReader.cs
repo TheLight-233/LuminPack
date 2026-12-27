@@ -48,7 +48,23 @@ internal static class JsonStringRunReader
     /// <param name="seed">The previous string, evaluated only after selecting an element.</param>
     internal static void ReadLiteral(CodeWriter w, string reader, string owner, string seed)
     {
-        w.Line("bool direct = reader.TryReadNextStringLiteral<TLuminProfile>(out var literal);");
+        SelectLiteral(w, reader);
+        ReadSelectedLiteral(w, owner, seed);
+    }
+
+    /// <summary>Selects the next complete literal or leaves a normal element token for its formatter.</summary>
+    /// <param name="w">The source writer inside the array loop.</param>
+    /// <param name="reader">The active JSON reader type.</param>
+    /// <param name="batch">An optional condition for selecting an initialized or fresh run instead.</param>
+    internal static void SelectLiteral(CodeWriter w, string reader, string? batch = null)
+    {
+        if (batch != null)
+        {
+            w.Line("global::System.ReadOnlySpan<char> literal = default;");
+            w.Line("bool direct = !(" + batch + ") && reader.TryReadNextStringLiteral<TLuminProfile>(out literal);");
+        }
+        else
+            w.Line("bool direct = reader.TryReadNextStringLiteral<TLuminProfile>(out var literal);");
         w.Line("if (!direct)");
         w.Open();
         w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
@@ -56,6 +72,14 @@ internal static class JsonStringRunReader
         w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd)");
         w.Indented(() => w.Line("continue;"));
         w.Close();
+    }
+
+    /// <summary>Retains an equal seed for an already selected literal or calls the ordinary formatter.</summary>
+    /// <param name="w">The source writer inside the array loop.</param>
+    /// <param name="owner">The generated string reader.</param>
+    /// <param name="seed">The verified initialized string expression.</param>
+    internal static void ReadSelectedLiteral(CodeWriter w, string owner, string seed)
+    {
         w.Line("string item = " + seed + ";");
         w.Line("if (direct)");
         w.Open();

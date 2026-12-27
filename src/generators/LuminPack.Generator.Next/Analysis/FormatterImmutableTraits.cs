@@ -5,6 +5,25 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Checks optional immutable storage operations in the consumer's runtime.</summary>
 internal static class FormatterImmutableTraits
 {
+    /// <summary>Checks the text queue constructor that can retain an already matched suffix.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the runtime accepts an exact string array, two counts and a string stack.</returns>
+    internal static bool HasTextQueueFactory(Compilation compilation)
+    {
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var queue = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableQueue`1")?.Construct(text);
+        var stack = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableStack`1")?.Construct(text);
+        var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        return queue != null && stack != null && access?.GetMembers("CreateImmutableTextQueue").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0, RefKind: RefKind.None, Parameters.Length: 4 } &&
+            method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+            method.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String } &&
+            method.Parameters[1].Type.SpecialType == SpecialType.System_Int32 &&
+            method.Parameters[2].Type.SpecialType == SpecialType.System_Int32 &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[3].Type, stack) &&
+            SymbolEqualityComparer.Default.Equals(method.ReturnType, queue)) == true;
+    }
+
     /// <summary>Checks the framework operation that exposes an immutable array without boxing it.</summary>
     /// <param name="compilation">The consumer's framework references.</param>
     /// <returns>Whether the array can be passed directly to the existing sequence writer.</returns>

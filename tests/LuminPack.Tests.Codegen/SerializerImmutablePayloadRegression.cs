@@ -32,6 +32,9 @@ internal static class SerializerImmutablePayloadRegression
         const string RecordWriter = "TryAllocateImmutableRecord";
         const string Borrow = "TryReadSmallNativeSpan";
         const string ChangedStrings = "ReadChangedUtf16LengthStrings";
+        const string JsonSpan = "ReadMatchingStringRun";
+        const string JsonChain = "ReadMatchingStackRun";
+        const string TextQueue = "CreateImmutableTextQueue";
         const string JsonHash = "CreateJsonImmutableDictionary";
         const string JsonSeed = "CreateSeededJsonImmutableDictionary";
         const string JsonSorted = "CreateJsonImmutableSortedDictionary";
@@ -42,8 +45,8 @@ internal static class SerializerImmutablePayloadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Stack], [Rewrap],
             [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [ChangedStrings], [OrderedSet], [JsonHash], [JsonSeed], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
-                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, JsonHash, JsonSeed, JsonSorted], []];
+            [ChangedStrings], [JsonSpan], [JsonChain], [TextQueue], [OrderedSet], [JsonHash], [JsonSeed], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
+                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, JsonHash, JsonSeed, JsonSorted, JsonSpan, JsonChain, TextQueue], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -84,6 +87,10 @@ internal static class SerializerImmutablePayloadRegression
                     all.Contains("." + Rewrap + "(", StringComparison.Ordinal) != (!missing.Contains(Queue) && !missing.Contains(Rewrap)))
                     throw new InvalidOperationException("Stale scalar queue or stack construction in " + mode);
                 bool traversal = !missing.Contains(Traversal) && !missing.Contains(Reversal);
+                if (all.Contains("." + JsonSpan + "<", StringComparison.Ordinal) == missing.Contains(JsonSpan) ||
+                    all.Contains("." + JsonChain + "<", StringComparison.Ordinal) == missing.Contains(JsonChain) ||
+                    all.Contains("." + TextQueue + "(", StringComparison.Ordinal) != (traversal && !missing.Contains(TextQueue)))
+                    throw new InvalidOperationException("Stale immutable JSON text selection in " + mode);
                 if (all.Contains(".WriteImmutableRawStack(ref operationState, forwards!", StringComparison.Ordinal) !=
                     (traversal && !missing.Contains(StackWriter)) ||
                     missing.Contains(StackWriter) && all.Contains("." + StackWriter + "(", StringComparison.Ordinal))
