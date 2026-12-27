@@ -56,14 +56,14 @@ public ref partial struct LuminPackJsonReader
             !HasArrayCapacityInput<TOptions>(2))
             return false;
 
-        // Each integer needs a digit and a delimiter. A closing bracket in this window
-        // guarantees that a valid compact run fits, even in a much larger enclosing document.
         int width = default(TOptions).JsonByteCount(1);
         int window = 2 * scratch.Length * width;
-        if (Buffer.Length - Position > window)
+        int available = Buffer.Length - Position;
+        if (available > window)
         {
-            var prefix = Buffer.Slice(Position, window);
-            if (width == 1 ? !prefix.Contains((byte)']') : !MemoryMarshal.Cast<byte, char>(prefix).Contains(']'))
+            var prefix = Buffer.Slice(Position, Math.Min(available, 2 * window));
+            if (width == 1 ? !FitsLocalIntegerRun(prefix, (byte)']', (byte)',', scratch.Length) :
+                !FitsLocalIntegerRun(MemoryMarshal.Cast<byte, char>(prefix), ']', ',', scratch.Length))
                 return false;
         }
         if (Buffer.Overlaps(MemoryMarshal.AsBytes(scratch)))
@@ -74,6 +74,22 @@ public ref partial struct LuminPackJsonReader
         if (complete && strict)
             GrammarState = JsonStateAfterValue;
         return complete;
+    }
+
+    /// <summary>Checks a short prefix for an array that fits the private staging span.</summary>
+    /// <typeparam name="TCodeUnit">The document code unit.</typeparam>
+    /// <param name="prefix">At most four code units per available slot.</param>
+    /// <param name="close">The closing bracket.</param>
+    /// <param name="comma">The integer separator.</param>
+    /// <param name="capacity">The number of private slots.</param>
+    /// <returns>Whether a complete compact integer array can fit without renting storage.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FitsLocalIntegerRun<TCodeUnit>(ReadOnlySpan<TCodeUnit> prefix, TCodeUnit close, TCodeUnit comma,
+        int capacity) where TCodeUnit : IEquatable<TCodeUnit>
+    {
+        int length = prefix.IndexOf(close);
+        // Require at least a digit and a delimiter per item. Only a longer prefix needs a comma count.
+        return length >= 0 && (length < 2 * capacity || prefix.Slice(0, length).Count(comma) < capacity);
     }
 
     /// <summary>Stages a complete compact array of Booleans or nullable integral or Boolean values.</summary>
@@ -317,10 +333,11 @@ public ref partial struct LuminPackJsonReader
                         position -= step;
                     }
                 }
-                // As in yyjson's read_num, exit at the first separator. One window
-                // check covers the three common trailing digits and their delimiter.
-                // At most 16 digits precede this block, so overflow is impossible.
-                if (first != 0 && position <= limit - 4 * step)
+                // One window check covers the trailing digits and their delimiter. A wide prefix
+                // can already contain 16 digits, so it may only take three more before the
+                // overflow-checked tail. A scalar prefix has just the first digit.
+                bool scalar = typeof(TDigits) == typeof(byte) && width >= 4;
+                if (first != 0 && position <= limit - (scalar ? 8 : 4) * step)
                 {
                     unit = LoadPlainNumberCodeUnit(ref source, position + step, step);
                     uint next = (uint)(unit - '0');
@@ -346,7 +363,44 @@ public ref partial struct LuminPackJsonReader
                         goto DigitEnd;
                     }
                     number = number * 10 + next;
-                    position += 3 * step;
+                    if (scalar)
+                    {
+                        unit = LoadPlainNumberCodeUnit(ref source, position + 4 * step, step);
+                        next = (uint)(unit - '0');
+                        if (next > 9)
+                        {
+                            position += 4 * step;
+                            goto DigitEnd;
+                        }
+                        number = number * 10 + next;
+                        unit = LoadPlainNumberCodeUnit(ref source, position + 5 * step, step);
+                        next = (uint)(unit - '0');
+                        if (next > 9)
+                        {
+                            position += 5 * step;
+                            goto DigitEnd;
+                        }
+                        number = number * 10 + next;
+                        unit = LoadPlainNumberCodeUnit(ref source, position + 6 * step, step);
+                        next = (uint)(unit - '0');
+                        if (next > 9)
+                        {
+                            position += 6 * step;
+                            goto DigitEnd;
+                        }
+                        number = number * 10 + next;
+                        unit = LoadPlainNumberCodeUnit(ref source, position + 7 * step, step);
+                        next = (uint)(unit - '0');
+                        if (next > 9)
+                        {
+                            position += 7 * step;
+                            goto DigitEnd;
+                        }
+                        number = number * 10 + next;
+                        position += 7 * step;
+                    }
+                    else
+                        position += 3 * step;
                 }
                 while (true)
                 {
