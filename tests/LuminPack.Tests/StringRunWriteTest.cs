@@ -179,6 +179,18 @@ public sealed class StringRunWriteTest
             }
         }
 
+        string seven = new string('à', 7);
+        Check([seven, seven, seven, seven]);
+        Check([seven, seven, seven, seven[..^1] + '\u0100']);
+        Check([seven, seven, '\u0100' + seven[1..], seven]);
+        Check([seven, seven, seven, seven, seven, null, "", "à", seven]);
+
+        string equal = new string('ÿ', 12);
+        string?[] changes = Enumerable.Range(4, 13).Select(i => new string('ç', i)).ToArray();
+        Check([equal, equal, equal, equal, equal, equal, equal, "short", .. changes, null, "", "à", equal]);
+        Check([equal, equal, equal, equal, equal, equal, "12345678", "123456789", .. changes,
+            equal[..^1] + '\u0100', "à", "éè", "ûµä", new string('x', 17), equal]);
+
         static void Check(string?[] items)
         {
             byte[] expected = Records(items).ToArray();
@@ -202,6 +214,40 @@ public sealed class StringRunWriteTest
                 Assert.Same(items[1], result[1]);
                 Assert.Equal(items, result);
                 Assert.Equal(expected.Length, reader.Position);
+            }
+        }
+    }
+
+    /// <summary>Checks compact windows on either side of an unaligned field and verifies failure before any store.</summary>
+    [Fact]
+    public void ShortLatin1PairsKeepTheGapAndRejectWideInputBeforeWriting()
+    {
+        if (!System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated || IntPtr.Size != 8)
+            return;
+
+        const int gap = 5;
+        const byte guard = 0xa7;
+        for (int left = 8; left <= 16; left++)
+        for (int right = 8; right <= 16; right++)
+        {
+            string first = new string(Enumerable.Range(0, left).Select(i => (char)(255 - i)).ToArray());
+            string second = new string(Enumerable.Range(0, right).Select(i => (char)(3 * i)).ToArray());
+            int width = 2 * sizeof(int) + left + right;
+            var expected = Enumerable.Repeat(guard, width + gap + 2).ToArray();
+            var bytes = expected.ToArray();
+            LuminPackSerializer.Serialize(first).CopyTo(expected, 1);
+            LuminPackSerializer.Serialize(second).CopyTo(expected, 1 + sizeof(int) + left + gap);
+            Assert.Equal(width, LuminPackWriter.TryWriteLatin1Pair(ref bytes[1], first, second, left, right, gap));
+            Assert.Equal(expected, bytes);
+
+            bytes.AsSpan().Fill(guard);
+            for (int i = 0; i < left + right; i++)
+            {
+                string a = i < left ? first[..i] + '\u0100' + first[(i + 1)..] : first;
+                int index = i - left;
+                string b = index < 0 ? second : second[..index] + '\uD800' + second[(index + 1)..];
+                Assert.Equal(0, LuminPackWriter.TryWriteLatin1Pair(ref bytes[1], a, b, left, right, gap));
+                Assert.False(bytes.AsSpan().ContainsAnyExcept(guard));
             }
         }
     }

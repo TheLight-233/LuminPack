@@ -1239,9 +1239,7 @@ namespace LuminPack.Core
             var end = Vector128.LoadUnsafe(ref chars, tail);
             if (((head | end) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
             {
-                var packed = StringSerializer.NarrowValidatedLatin1(head, end).AsUInt64();
-                Write(ref payload, packed.ToScalar());
-                Write(ref Unsafe.Add(ref payload, tail), packed.GetElement(1));
+                StoreShortLatin1(ref payload, tail, head, end);
                 Write(ref record, StringSerializer.Latin1Header(length));
                 return sizeof(int) + length;
             }
@@ -1966,10 +1964,17 @@ namespace LuminPack.Core
                 int written;
                 if (length >= 8)
                 {
-                    if (i + 1 < count && Unsafe.Add(ref first, (nint)(uint)(i + 1)) is { Length: >= 8 and <= 16 } next &&
+                    string? next = i + 1 < count ? Unsafe.Add(ref first, (nint)(uint)(i + 1)) : null;
+                    if (AdvSimd.Arm64.IsSupported && next is not null && length != next.Length)
+                    {
+                        // Stop probing pairs when the widths diverge. Recheck each remaining string individually.
+                        index = i;
+                        return (int)(room - remaining) + WriteVariedUtf16Run(ref current, remaining, values, ref index);
+                    }
+                    if (next is { Length: >= 8 and <= 16 } &&
                         remaining >= bound + sizeof(int) + (uint)next.Length * sizeof(char))
                     {
-                        if (AdvSimd.Arm64.IsSupported && length == next.Length)
+                        if (AdvSimd.Arm64.IsSupported)
                         {
                             // Recheck both lengths before every pair. A wide pair writes nothing and resumes at its first slot.
                             int stride = 2 * (sizeof(int) + length);
@@ -2008,13 +2013,33 @@ namespace LuminPack.Core
                 else if (i + 1 < count && Unsafe.Add(ref first, (nint)(uint)(i + 1)) is { Length: >= 4 and <= 7 } small &&
                     remaining >= bound + sizeof(int) + (uint)small.Length * sizeof(char))
                 {
-                    written = TryWriteSmallLatin1Pair(ref current, value, small);
-                    if (written == 0)
+                    do
                     {
-                        index = i;
-                        return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
-                    }
-                    i++;
+                        int stride = TryWriteSmallLatin1Pair(ref current, value, small);
+                        if (stride == 0)
+                        {
+                            index = i;
+                            return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                        }
+                        i += 2;
+                        remaining -= (uint)stride;
+                        current = ref Unsafe.Add(ref current, stride);
+                        // Both compact records fit. A wide code unit rejects the entire pair before any store.
+                        if (!AdvSimd.Arm64.IsSupported || i > count - 2 || remaining < 2 * (sizeof(int) + 7))
+                            break;
+                        string? left = Unsafe.Add(ref first, (nint)(uint)i);
+                        string? right = Unsafe.Add(ref first, (nint)(uint)(i + 1));
+                        if (left is not { Length: >= 4 and <= 7 } || right is not { Length: >= 4 and <= 7 })
+                            break;
+                        value = left;
+                        small = right;
+                    } while (true);
+                    continue;
+                }
+                else if (AdvSimd.Arm64.IsSupported && i + 1 < count)
+                {
+                    index = i;
+                    return (int)(room - remaining) + WriteVariedUtf16Run(ref current, remaining, values, ref index);
                 }
                 else
                 {
@@ -2037,6 +2062,48 @@ namespace LuminPack.Core
             return (int)(room - remaining);
         }
 
+        /// <summary>Writes individual short strings when an ARM64 run can no longer use its current pair width.</summary>
+        /// <param name="current">The first available byte of the output window.</param>
+        /// <param name="room">The byte count within the capacity and completion limits.</param>
+        /// <param name="values">The source slots in storage order.</param>
+        /// <param name="index">The first pending slot, advanced only after complete records.</param>
+        /// <returns>The number of bytes written.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteVariedUtf16Run(ref byte current, uint room, scoped ReadOnlySpan<string?> values, ref int index)
+        {
+            int count = values.Length;
+            int i = index;
+            if ((uint)i >= (uint)count)
+                return 0;
+            ref string? first = ref MemoryMarshal.GetReference(values);
+            uint remaining = room;
+            do
+            {
+                string? value = Unsafe.Add(ref first, (nint)(uint)i);
+                if (value is null)
+                    break;
+                int length = value.Length;
+                if (sizeof(int) + (uint)length * sizeof(char) > remaining)
+                {
+                    index = i;
+                    return (int)(room - remaining);
+                }
+                int written;
+                if ((uint)(length - 8) <= 8)
+                    written = WriteShortUtf16Record(ref current, value, length);
+                else if (length < 8)
+                    written = WriteSmallUtf16Record(ref current, value, length);
+                else
+                    break;
+                remaining -= (uint)written;
+                current = ref Unsafe.Add(ref current, (nint)(uint)written);
+            } while (++i < count);
+
+            index = i;
+            int total = (int)(room - remaining);
+            return i == count ? total : total + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+        }
+
         /// <summary>Packs two four-to-seven-character Latin-1 records using bounded windows.</summary>
         /// <param name="current">The first byte of the reserved pair.</param>
         /// <param name="first">The first short string.</param>
@@ -2047,8 +2114,8 @@ namespace LuminPack.Core
         {
             nuint firstTail = (uint)(first.Length - 4);
             nuint secondTail = (uint)(second.Length - 4);
-            ref ushort left = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(first.AsSpan()));
-            ref ushort right = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(second.AsSpan()));
+            ref ushort left = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in first.GetPinnableReference()));
+            ref ushort right = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in second.GetPinnableReference()));
             var a = Vector128.Create(Vector64.LoadUnsafe(ref left), Vector64.LoadUnsafe(ref left, firstTail));
             var b = Vector128.Create(Vector64.LoadUnsafe(ref right), Vector64.LoadUnsafe(ref right, secondTail));
             if (((a | b) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
@@ -2077,6 +2144,25 @@ namespace LuminPack.Core
         internal static int TryWriteShortLatin1Pair(ref byte current, string first, string second, int gap = 0) =>
             TryWriteLatin1Pair(ref current, first, second, first.Length, second.Length, gap);
 
+        /// <summary>Narrows two validated windows directly into their compact payload.</summary>
+        /// <param name="payload">The start of the bounded eight-to-sixteen-byte payload.</param>
+        /// <param name="tail">The payload length minus eight.</param>
+        /// <param name="first">The first eight Latin-1 code units.</param>
+        /// <param name="last">The last eight Latin-1 code units.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void StoreShortLatin1(ref byte payload, nuint tail, Vector128<ushort> first, Vector128<ushort> last)
+        {
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                AdvSimd.ExtractNarrowingLower(first).StoreUnsafe(ref payload);
+                AdvSimd.ExtractNarrowingLower(last).StoreUnsafe(ref payload, tail);
+                return;
+            }
+            var packed = StringSerializer.NarrowValidatedLatin1(first, last).AsUInt64();
+            Write(ref payload, packed.ToScalar());
+            Write(ref Unsafe.Add(ref payload, tail), packed.GetElement(1));
+        }
+
         /// <summary>Stores a validated-width compact pair, leaving any gap untouched.</summary>
         /// <param name="current">Room for both headers, the two compact payloads and the gap.</param>
         /// <param name="first">The first immutable string.</param>
@@ -2099,11 +2185,10 @@ namespace LuminPack.Core
                 if (((a | c) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                     return 0;
                 const int record = sizeof(int) + 8;
-                var both = StringSerializer.NarrowValidatedLatin1(a, c).AsUInt64();
                 Write(ref current, StringSerializer.Latin1Header(8));
-                Write(ref Unsafe.Add(ref current, sizeof(int)), both.ToScalar());
+                AdvSimd.ExtractNarrowingLower(a).StoreUnsafe(ref Unsafe.Add(ref current, sizeof(int)));
                 Write(ref Unsafe.Add(ref current, record + gap), StringSerializer.Latin1Header(8));
-                Write(ref Unsafe.Add(ref current, record + sizeof(int) + gap), both.GetElement(1));
+                AdvSimd.ExtractNarrowingLower(c).StoreUnsafe(ref Unsafe.Add(ref current, record + sizeof(int) + gap));
                 return 2 * record;
             }
             var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
@@ -2111,17 +2196,13 @@ namespace LuminPack.Core
             if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                 return 0;
 
-            var left = StringSerializer.NarrowValidatedLatin1(a, b).AsUInt64();
-            var right = StringSerializer.NarrowValidatedLatin1(c, d).AsUInt64();
             Write(ref current, StringSerializer.Latin1Header(firstLength));
             ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
-            Write(ref leftBytes, left.ToScalar());
-            Write(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
+            StoreShortLatin1(ref leftBytes, firstTail, a, b);
             ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)(firstLength + gap));
             Write(ref next, StringSerializer.Latin1Header(secondLength));
             ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
-            Write(ref rightBytes, right.ToScalar());
-            Write(ref Unsafe.Add(ref rightBytes, secondTail), right.GetElement(1));
+            StoreShortLatin1(ref rightBytes, secondTail, c, d);
             return 2 * sizeof(int) + firstLength + secondLength;
         }
 
