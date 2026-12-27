@@ -1,4 +1,5 @@
 using System;
+using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
@@ -9,6 +10,14 @@ internal static class ImmutableLinearTraversal
     private const string Writer = "global::LuminPack.Core.LuminPackWriter";
     private const string CoreAccess = "global::LuminPack.Code.LuminPackCollectionAccess";
     private const string ArrayReference = "global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference";
+
+    /// <summary>Restricts the checked forward stack writer to fixed-width UTF-16 length profiles.</summary>
+    /// <param name="w">The formatter source writer.</param>
+    internal static void WriteStringStackGuard(CodeWriter w)
+    {
+        w.Line("if (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+        w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions))");
+    }
 
     /// <summary>Emits the binary operations that consume the validated queue stacks.</summary>
     /// <param name="c">The owning formatter context.</param>
@@ -25,10 +34,9 @@ internal static class ImmutableLinearTraversal
             w.Line("if (!stack.IsEmpty && !stack.Pop().IsEmpty)");
             w.Indented(() => w.Line("return " + CoreAccess + ".WriteImmutableRawStack(ref operationState, stack, true);"));
         }
-        if (c.Text && c.Supports("ImmutableQueueTextCursor"))
+        if (c.Text && c.Supports("ImmutableStringStackCursor"))
         {
-            w.Line("if (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
-            w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions))");
+            WriteStringStackGuard(w);
             w.Indented(() => w.Line("return " + CoreAccess + ".WriteImmutableStringStack(ref operationState, stack);"));
         }
         w.Line("int count = 0;");

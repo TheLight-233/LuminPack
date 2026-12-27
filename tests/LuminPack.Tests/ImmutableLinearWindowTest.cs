@@ -5,6 +5,7 @@ using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
 using LuminPack.Core;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -40,6 +41,38 @@ public sealed partial class ImmutableLinearWindowTest
         }
     }
 #endif
+
+    /// <summary>Checks concrete and interface writes, including compact pairs at every output boundary.</summary>
+    [Fact]
+    public void StringStacksPreserveProfilesAndEnumerationOrder()
+    {
+        string[] items = ["abcdefgh", new string('é', 16), "0123456789", "ab\u0100defgh", "", null!, "end"];
+        var stack = ImmutableStack.CreateRange(items.Reverse());
+        IImmutableStack<string> view = stack;
+        byte[] expected = LuminPackSerializer.Serialize(items);
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in stack));
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in view));
+
+        var external = new ExternalLinearCollection<string>(items);
+        Assert.Equal(expected, LuminPackSerializer.Serialize<IImmutableStack<string>>(external));
+        Assert.Equal(1, external.Enumerations);
+        Assert.Equal(BitConverter.GetBytes(-1), LuminPackSerializer.Serialize<ImmutableStack<string>>(null!));
+        Assert.Equal(BitConverter.GetBytes(0), LuminPackSerializer.Serialize<IImmutableStack<string>>(ImmutableStack<string>.Empty));
+
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf8VarIntOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+
+        void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            byte[] wire = LuminPackSerializer.Serialize<string[], TOptions>(items);
+            Assert.Equal(wire, LuminPackSerializer.Serialize<ImmutableStack<string>, TOptions>(stack));
+            Assert.Equal(wire, LuminPackSerializer.Serialize<IImmutableStack<string>, TOptions>(view));
+        }
+    }
 
     /// <summary>Exercises every stack direction, the local limit and repeated growth with an already staged suffix.</summary>
     [Fact]
@@ -85,7 +118,7 @@ public sealed partial class ImmutableLinearWindowTest
         ImmutableStack<int> missingStack = null!;
         Assert.Equal(BitConverter.GetBytes(-1), LuminPackSerializer.Serialize(missingQueue));
         Assert.Equal(BitConverter.GetBytes(-1), LuminPackSerializer.Serialize(missingStack));
-        var external = new ExternalLinearCollection();
+        var external = new ExternalLinearCollection<int>([31, -9, 42]);
         IImmutableStack<int> stack = external;
         IImmutableQueue<int> queue = external;
         byte[] expected = LuminPackSerializer.Serialize(new[] { 31, -9, 42 });
@@ -101,27 +134,28 @@ public sealed partial class ImmutableLinearWindowTest
     }
 
     /// <summary>A non-framework interface value with only an enumeration contract.</summary>
-    private sealed class ExternalLinearCollection : IImmutableStack<int>, IImmutableQueue<int>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="values">The items in enumeration order.</param>
+    private sealed class ExternalLinearCollection<T>(T[] values) : IImmutableStack<T>, IImmutableQueue<T>
     {
         internal int Enumerations;
         public bool IsEmpty => false;
-        public int Peek() => throw new InvalidOperationException();
-        public IImmutableStack<int> Pop() => throw new InvalidOperationException();
-        public IImmutableStack<int> Push(int value) => throw new InvalidOperationException();
-        public IImmutableQueue<int> Dequeue() => throw new InvalidOperationException();
-        public IImmutableQueue<int> Enqueue(int value) => throw new InvalidOperationException();
-        IImmutableStack<int> IImmutableStack<int>.Clear() => throw new InvalidOperationException();
-        IImmutableQueue<int> IImmutableQueue<int>.Clear() => throw new InvalidOperationException();
+        public T Peek() => throw new InvalidOperationException();
+        public IImmutableStack<T> Pop() => throw new InvalidOperationException();
+        public IImmutableStack<T> Push(T value) => throw new InvalidOperationException();
+        public IImmutableQueue<T> Dequeue() => throw new InvalidOperationException();
+        public IImmutableQueue<T> Enqueue(T value) => throw new InvalidOperationException();
+        IImmutableStack<T> IImmutableStack<T>.Clear() => throw new InvalidOperationException();
+        IImmutableQueue<T> IImmutableQueue<T>.Clear() => throw new InvalidOperationException();
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 
         /// <summary>Counts each public enumeration.</summary>
         /// <returns>A new enumerator over the expected wire order.</returns>
-        public IEnumerator<int> GetEnumerator()
+        public IEnumerator<T> GetEnumerator()
         {
             Enumerations++;
-            yield return 31;
-            yield return -9;
-            yield return 42;
+            foreach (T item in values)
+                yield return item;
         }
     }
 

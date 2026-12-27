@@ -100,6 +100,7 @@ internal static partial class SerializerFrameworkEntryRegression
                     string[] items = ["record", "é", "", null, new string('\u754C', 1030), "tail"];
                     var list = new List<string>(items);
                     var immutable = ImmutableArray.CreateRange(items);
+                    var stack = ImmutableStack.CreateRange(System.Linq.Enumerable.Reverse(items));
                     var wrapper = new Collection<string>(list);
                     using var buffer = new LuminBufferWriter(true);
                     LuminPackSerializer.Serialize(items, buffer);
@@ -107,6 +108,8 @@ internal static partial class SerializerFrameworkEntryRegression
                     if (!expected.SequenceEqual(LuminPackSerializer.Serialize(items)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(list)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(immutable)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(stack)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize<IImmutableStack<string>>(stack)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(wrapper)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize<IEnumerable<string>>(wrapper)))
                         throw new InvalidOperationException("Inconsistent string sequence record.");
@@ -118,6 +121,7 @@ internal static partial class SerializerFrameworkEntryRegression
                     var utf8 = LuminPackSerializer.Serialize<Collection<string>, LuminPackUtf8LengthOptions>(wrapper);
                     if (expected.SequenceEqual(utf8) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableArray<string>, LuminPackUtf8LengthOptions>(immutable)) ||
+                        !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableStack<string>, LuminPackUtf8LengthOptions>(stack)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<string[], LuminPackUtf8LengthOptions>(items)))
                         throw new InvalidOperationException("Unexpected string sequence profile.");
                 }
@@ -130,14 +134,18 @@ internal static partial class SerializerFrameworkEntryRegression
         var driver = CreateNext();
         VerifyReadOnlyStringSlots(compilation, parse, mode, original);
         const string operation = "TryAllocateStringSequenceRecord";
-        foreach (bool available in mode == "Minimal" ? new[] { true, false, true } : [true])
+        const string stackWriter = "WriteImmutableStringStack";
+        foreach (string? hidden in mode == "Minimal" ? new string?[] { null, operation, stackWriter, null } : [null])
         {
-            var current = available ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
-                FrameworkRuntimeMetadata.WithoutMethods(original.FilePath!, operation)));
+            bool available = hidden != operation;
+            var current = hidden is null ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+                FrameworkRuntimeMetadata.WithoutMethods(original.FilePath!, hidden)));
             driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
             int entries = Trees(driver).Sum(text => text.Split(operation + "(", StringSplitOptions.None).Length - 1);
             int arrays = Trees(driver).Sum(text => text.Split("ImmutableCollectionsMarshal.AsArray(value)", StringSplitOptions.None).Length - 1);
+            int stacks = Trees(driver).Sum(text => text.Split(stackWriter + "(", StringSplitOptions.None).Length - 1);
+            Require(stacks == (hidden == stackWriter ? 0 : 2), $"Unexpected immutable string stack writer count {stacks} in {mode}.");
             Require(arrays == (available ? 1 : 0), $"Unexpected immutable string array entry count {arrays} in {mode}.");
             Require(entries == (available ? 6 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
             if (mode == "Minimal")

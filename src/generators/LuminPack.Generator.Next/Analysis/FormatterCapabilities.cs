@@ -352,12 +352,12 @@ internal static class FormatterCapabilities
                     concrete, "CreateImmutableQueue", "LuminPack.Code.LuminPackCollectionAccess"))
                     result.Add("ImmutableQueueConstruction");
             }
+            if (concrete is "ImmutableStack" or "ImmutableQueue" && modern && !unity &&
+                named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterImmutableTraits.HasStringStackWriter(compilation))
+                result.Add("ImmutableStringStackCursor");
             if (concrete == "ImmutableQueue" && FormatterImmutableTraits.HasQueueTraversal(compilation))
             {
                 result.Add("ImmutableQueueTraversal");
-                if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
-                    FormatterImmutableTraits.HasStringStackWriter(compilation))
-                    result.Add("ImmutableQueueTextCursor");
                 ContiguousCapabilities(compilation, named.TypeArguments[0], result);
                 if (FormatterConcurrentTraits.HasBinaryRawPairWriter(compilation))
                     result.Add("ImmutableQueueRawWindow");

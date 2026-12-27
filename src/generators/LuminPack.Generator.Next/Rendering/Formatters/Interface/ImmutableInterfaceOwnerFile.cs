@@ -342,28 +342,33 @@ internal static partial class ImmutableInterfaceOwnerFile
             ImmutableLinearTraversal.WriteQueueLocals(c);
     }
 
-    /// <summary>Handles stack write for <c>ImmutableInterfaceOwnerFile</c>.</summary>
+    /// <summary>Writes exact framework stacks in node order and preserves custom enumerators.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void StackWrite(EnumerableOwnerContext c)
     {
         bool isInterface = c.Sequence.StartsWith(Namespace + "IImmutableStack<", System.StringComparison.Ordinal);
         bool bounded = (c.RawTreeElements || c.Scalar == "bool") && c.Supports("BoundedImmutableRawStack");
-        if (!isInterface && bounded)
+        bool text = c.Text && c.Supports("ImmutableStringStackCursor");
+        ImmutableTreeTraversal.Select(c.W, c.Sequence, c.Scalar, "ImmutableStack", source =>
         {
-            WriteRaw("value");
-            return;
-        }
-        if (isInterface)
-        {
-            ImmutableTreeTraversal.Select(c.W, c.Sequence, c.Scalar, "ImmutableStack", source =>
+            if (bounded)
+                WriteBounded(source);
+            else if (text)
             {
-                if (bounded)
-                    WriteRaw(source);
-                else
-                    c.CountedWrite(source);
+                ImmutableLinearTraversal.WriteStringStackGuard(c.W);
+                c.W.Open();
+                WriteBounded(source);
+                c.W.Close();
+                c.W.Line("else");
+                c.W.Open();
+                c.CountedWrite(source);
+                c.W.Close();
+            }
+            else
+                c.CountedWrite(source);
+            if (isInterface)
                 c.W.Line("goto operationComplete_RootWrite;");
-            });
-        }
+        });
         if (isInterface && !bounded)
             c.CountedWriteFallback("value");
         else if (isInterface)
@@ -372,14 +377,13 @@ internal static partial class ImmutableInterfaceOwnerFile
             c.CountedWrite("value");
             c.W.Close();
         }
-        else
-            c.CountedWrite("value");
 
-        void WriteRaw(string source)
+        void WriteBounded(string source)
         {
             c.W.Line("int countPosition = operationState.BeginCollection();");
-            c.W.Line("int count = global::LuminPack.Code.LuminPackCollectionAccess.WriteImmutableRawStack(ref operationState, " +
-                source + ", true);");
+            string call = text ? "WriteImmutableStringStack(ref operationState, " + source + ")" :
+                "WriteImmutableRawStack(ref operationState, " + source + ", true)";
+            c.W.Line("int count = global::LuminPack.Code.LuminPackCollectionAccess." + call + ";");
             c.W.Line("operationState.EndCollection(countPosition, count);");
             c.W.Line("operationState.CheckBuffer();");
         }
