@@ -7,6 +7,45 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// for one bottom-first range push. Inline and fallback writers transfer the same top-first snapshot.</remarks>
 internal static class ConcurrentStackOwnerFile
 {
+    /// <summary>Writes the stack body with one chain capture and an outlined enumerator fallback when available.</summary>
+    /// <param name="w">The generated owner writer.</param>
+    /// <param name="set">The available Core operation signatures.</param>
+    /// <param name="stack">The declared stack type.</param>
+    /// <param name="scalar">The closed item type in this owner.</param>
+    /// <param name="elementOwner">The original item formatter for this stack.</param>
+    internal static void WriteJsonItems(CodeWriter w, SharedFormatterSet set, string stack, string scalar, string elementOwner)
+    {
+        var model = set.FindFormatter(stack);
+        bool direct = model?.Supports("JsonConcurrentWriter") == true;
+        if (direct)
+        {
+            w.Line("if (!global::LuminPack.Code.LuminPackCollectionAccess.TryWriteConcurrentStackJson<TLuminProfile, " + scalar + ">(ref writer, value) && !value.IsEmpty)");
+            w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
+            w.Blank();
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("static void WriteEnumerated(scoped ref " + w.A("LuminPackJsonWriter") + " writer, " + stack + " value)");
+            w.Open();
+        }
+        else
+        {
+            w.Line("if (value.IsEmpty)");
+            w.Open();
+            w.Line("writer.WriteArrayEnd<TLuminProfile>();");
+            w.Line("return;");
+            w.Close();
+            w.Blank();
+        }
+        w.Line("bool isFirst = true;");
+        w.Line(model?.Supports("ConcurrentTraversal") == true
+            ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentStack(value))"
+            : "foreach (var item in value)");
+        w.Open();
+        JsonSequenceElementWriter.Emit(w, set, stack, scalar, elementOwner);
+        w.Close();
+        if (direct)
+            w.Close();
+    }
+
     /// <summary>Renders the file.</summary>
     /// <param name="set">The required owners and the extension container.</param>
     /// <param name="fact">The closed sequence owner.</param>
@@ -244,19 +283,7 @@ internal static class ConcurrentStackOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("writer.WriteArrayStart<TLuminProfile>();");
-                    w.Line("if (value.IsEmpty)");
-                    w.Open();
-                    w.Line("writer.WriteArrayEnd<TLuminProfile>();");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("bool isFirst = true;");
-                    w.Line(set.FindFormatter(stack)?.Supports("ConcurrentTraversal") == true
-                        ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentStack(value))"
-                        : "foreach (var item in value)");
-                    w.Open();
-                    JsonSequenceElementWriter.Emit(w, set, stack, scalar, elementOwner);
-                    w.Close();
+                    WriteJsonItems(w, set, stack, scalar, elementOwner);
                     w.Blank();
                     w.Line("writer.WriteArrayEnd<TLuminProfile>();");
                     w.Close();

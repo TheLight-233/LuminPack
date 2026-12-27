@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text;
 using LuminPack;
 using LuminPack.Core;
@@ -861,6 +862,88 @@ public class JsonStreamingWriterTest
             Assert.Equal(2, output.CommitCount);
             Assert.Equal("{\"current\":\"original\",\"next\":\"changed\"}", encoding.GetString(output.ToArray()));
         }
+    }
+
+    /// <summary>Compares same-bucket edits and growth during the first property with the public iterator.</summary>
+    /// <param name="grow">Whether to force a table replacement after removing the next node.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConcurrentPropertyWriterRetainsIteratorTiming(bool grow)
+    {
+        Check<TestUtf8Length>(Encoding.UTF8, 3);
+        Check<TestStrictUtf16Length>(Encoding.Unicode, 6);
+
+        void Check<TOptions>(Encoding encoding, int initial) where TOptions : struct, ILuminPackOptions
+        {
+            static ConcurrentDictionary<string, string> Create() => new(1, 17, new SingleBucket())
+            {
+                ["first"] = "first string", ["second"] = "second string", ["third"] = "third string"
+            };
+
+            var reference = Create();
+            string[] keys = reference.Select(pair => pair.Key).ToArray();
+            void Change(ConcurrentDictionary<string, string> values)
+            {
+                values[keys[0]] = "new current";
+                Assert.True(values.TryRemove(keys[1], out _));
+                values[keys[2]] = "new last";
+                if (grow)
+                    for (int i = 0; i < 128; i++)
+                        values["added" + i] = "new table";
+            }
+
+            var expected = new Dictionary<string, string>();
+            foreach (var pair in reference)
+            {
+                if (expected.Count == 0)
+                    Change(reference);
+                expected.Add(pair.Key, pair.Value);
+            }
+
+            var map = Create();
+            var output = new ChunkWriter();
+            var writer = new LuminPackJsonWriter(output, default!, initial);
+            output.OnGetMemory = () =>
+            {
+                output.OnGetMemory = null;
+                Change(map);
+                Assert.NotEmpty(LuminPackSerializer.SerializeJson<ConcurrentDictionary<string, string>, TOptions>(map));
+            };
+            LuminPackSerializer.SerializeJson<ConcurrentDictionary<string, string>, TOptions>(ref writer, in map);
+            writer.FlushToBufferWriter();
+            Assert.Null(output.OnGetMemory);
+            Assert.Equal(LuminPackSerializer.SerializeJson<Dictionary<string, string>, TOptions>(expected), encoding.GetString(output.ToArray()));
+        }
+    }
+
+    /// <summary>Ensures an output callback cannot replace the remaining captured stack nodes.</summary>
+    [Fact]
+    public void ConcurrentStackWriterKeepsItsOriginalChain()
+    {
+        var stack = new ConcurrentStack<long>([long.MinValue, 0, -1, long.MaxValue]);
+        var output = new ChunkWriter();
+        var writer = new LuminPackJsonWriter(output, default!, 3);
+        output.OnGetMemory = () =>
+        {
+            output.OnGetMemory = null;
+            stack.Clear();
+            stack.Push(99);
+        };
+        LuminPackSerializer.SerializeJson<ConcurrentStack<long>, TestUtf8Length>(ref writer, in stack);
+        writer.FlushToBufferWriter();
+        Assert.Equal(99, Assert.Single(stack));
+        Assert.Equal("[9223372036854775807,-1,0,-9223372036854775808]", Encoding.UTF8.GetString(output.ToArray()));
+    }
+
+    /// <summary>Keeps all property names on a single chain for iterator timing checks.</summary>
+    private sealed class SingleBucket : IEqualityComparer<string>
+    {
+        /// <inheritdoc/>
+        public bool Equals(string? x, string? y) => x == y;
+
+        /// <inheritdoc/>
+        public int GetHashCode(string obj) => 0;
     }
 #endif
 

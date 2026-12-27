@@ -893,6 +893,14 @@ internal static class EnumerableOwnerTemplate
                     w.Close();
                     w.Blank();
                     w.Line("writer.WriteArrayStart<TLuminProfile>();");
+                    if (concurrentStack && scalar == "string")
+                    {
+                        ConcurrentStackOwnerFile.WriteJsonItems(w, set, sequence, scalar, elementOwner);
+                        w.Line("writer.WriteArrayEnd<TLuminProfile>();");
+                        w.Close();
+                        w.Blank();
+                        break;
+                    }
                     if (spec.JsonCount)
                     {
                         w.Line(concurrentStack ? "if (value.IsEmpty)" : "if (value.Count == 0)");

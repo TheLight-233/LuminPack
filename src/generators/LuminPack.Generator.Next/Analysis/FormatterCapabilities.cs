@@ -796,7 +796,7 @@ internal static class FormatterCapabilities
         if (definition is "System.Collections.Concurrent.BlockingCollection" or "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity)
         {
             if (named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
-                FormatterConcurrentTraits.HasIntegerQueueJson(compilation, named))
+                FormatterConcurrentTraits.HasJsonTraversalWriter(compilation, named, integerQueue: true))
                 result.Add("IntegerQueueJson");
             else if (FormatterConcurrentTraits.Available(compilation, named.Name, 1, jsonQueue: true))
                 result.Add("JsonQueueTraversal");
@@ -1113,6 +1113,12 @@ internal static class FormatterCapabilities
             result.Add("BinaryStringPairCursor");
         if (definition.StartsWith("System.Collections.Concurrent.Concurrent", StringComparison.Ordinal) && FormatterConcurrentTraits.Available(compilation, named.Name, named.Arity))
             result.Add("ConcurrentTraversal");
+        if (modern && !unity && result.Contains("ConcurrentTraversal") &&
+            (definition == "System.Collections.Concurrent.ConcurrentDictionary" && result.Contains("JsonStringKeyProperty") ||
+             definition == "System.Collections.Concurrent.ConcurrentStack" &&
+                (result.Contains("JsonIntegerElement") || result.Contains("JsonStringElement"))) &&
+            FormatterConcurrentTraits.HasJsonTraversalWriter(compilation, named))
+            result.Add("JsonConcurrentWriter");
         if (definition == "System.Collections.Frozen.FrozenSet")
         {
             var element = named.TypeArguments[0];

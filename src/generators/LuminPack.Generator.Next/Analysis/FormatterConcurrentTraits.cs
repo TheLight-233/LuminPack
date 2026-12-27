@@ -958,25 +958,29 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[1].Type.SpecialType == SpecialType.System_Int32);
     }
 
-    /// <summary>Checks the complete profile, unmanaged element and writer contract of an observed integer loop.</summary>
-    /// <param name="compilation">The consumer's framework and Core metadata.</param>
-    /// <param name="collection">The concurrent queue or blocking collection.</param>
-    /// <returns>Whether the writer can consume a preserved ring directly.</returns>
-    internal static bool HasIntegerQueueJson(Compilation compilation, INamedTypeSymbol collection)
+    /// <summary>Checks the profile, item type constraint and exact parameters of a concurrent JSON writer.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="collection">The closed sequence or string-keyed concurrent dictionary.</param>
+    /// <param name="integerQueue">Whether to require an unmanaged element for a preserved integer queue.</param>
+    /// <returns>Whether the writer accepts this exact family and reports success by value.</returns>
+    internal static bool HasJsonTraversalWriter(Compilation compilation, INamedTypeSymbol collection, bool integerQueue = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter");
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && writer != null && options != null &&
-            owner.GetMembers("TryWriteInteger" + collection.Name + "Json").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers((integerQueue ? "TryWriteInteger" : "TryWrite") + collection.Name + "Json").OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, Parameters.Length: 2,
                     ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
                 method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
                 SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
-                method.TypeParameters[1] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.IsEmpty: true } &&
+                (integerQueue ? method.TypeParameters[1] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.IsEmpty: true } :
+                    method.TypeParameters[1] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
+                        HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 }) &&
                 method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writer) &&
                 method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
-                    collection.OriginalDefinition.Construct(method.TypeParameters[1])));
+                    collection.Arity == 1 ? collection.OriginalDefinition.Construct(method.TypeParameters[1]) :
+                        collection.OriginalDefinition.Construct(compilation.GetSpecialType(SpecialType.System_String), method.TypeParameters[1])));
     }
 
     /// <summary>Checks the optional single-observation queue writer after the reserved count header.</summary>

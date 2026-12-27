@@ -1182,7 +1182,14 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Blank();
                         break;
                     }
-                    if (context.Supports("SortedListTraversal"))
+                    if (properties && key == "string" && context.Supports("JsonConcurrentWriter"))
+                    {
+                        const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+                        w.Line("if (!" + access + "TryWriteConcurrentDictionaryJson<TLuminProfile, " + value + ">(ref writer, value))");
+                        w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
+                        EmitLocalLoop("WriteEnumerated", dictionary, access + "EnumerateConcurrentDictionary(items)");
+                    }
+                    else if (context.Supports("SortedListTraversal"))
                     {
                         w.Line("if (value.GetType() == typeof(" + dictionary + ") &&");
                         w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryGetSortedListTraversal(value, out var keys, out var values, out int version))");
