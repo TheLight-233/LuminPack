@@ -39,6 +39,18 @@ public static partial class LuminPackMarshal
             value = new BigInteger((high << (shift * 8)) | LuminPackReader.ReadUInt32LittleEndian(source));
             return;
         }
+#if NET8_0_OR_GREATER
+        if (source.Length <= 2 * sizeof(long))
+        {
+            // Keep the low word intact. Only the high bytes beyond it contribute to the
+            // second word. Shifting the signed tail extends its sign through bit 127.
+            ulong low = LuminPackReader.ReadUInt64LittleEndian(source);
+            long high = unchecked((long)LuminPackReader.ReadUInt64LittleEndian(source.Slice(source.Length - sizeof(long))));
+            high >>= (2 * sizeof(long) - source.Length) * 8;
+            value = new Int128(unchecked((ulong)high), low);
+            return;
+        }
+#endif
         if (source[source.Length - 1] == byte.MaxValue &&
             ((source.Length & 3) == 1 || source[source.Length - 2] >= 128))
             value = ReadNegativeBigInteger(source);

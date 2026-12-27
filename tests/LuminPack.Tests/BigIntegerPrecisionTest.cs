@@ -18,7 +18,7 @@ public class BigIntegerPrecisionTest
     [Fact]
     public void ShortLittleEndianPayloadsMatchTheFramework()
     {
-        Span<byte> storage = stackalloc byte[10];
+        Span<byte> storage = stackalloc byte[18];
         storage.Fill(0xAA);
         Span<byte> word = storage.Slice(1, sizeof(short));
         for (int i = short.MinValue; i <= short.MaxValue; i++)
@@ -28,8 +28,9 @@ public class BigIntegerPrecisionTest
             Assert.Equal(new BigInteger(word), value);
         }
 
+        // Include unaligned two-word payloads and every possible high byte.
         var random = new Random(233);
-        for (int length = 0; length <= sizeof(long); length++)
+        for (int length = 0; length <= 2 * sizeof(long); length++)
         {
             Span<byte> payload = storage.Slice(1, length);
             for (int i = 0; i <= byte.MaxValue; i++)
