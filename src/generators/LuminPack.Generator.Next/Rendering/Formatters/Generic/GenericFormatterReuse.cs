@@ -532,7 +532,11 @@ internal static class GenericFormatterReuse
                         placeholders[index] = new FormatterModel(parameter, "$strategy", ordinaryObject: argument.OrdinaryObject,
                             layout: layout, capabilities: capabilities);
                         parameters.Add(parameter);
-                        if (family.NotNull[index])
+                        // Both capture helpers and the GC-tracked inline buffer require a reference element.
+                        if (plan.Closed.Supports("BagReferenceSnapshot") &&
+                            (plan.Operations & (GeneratedOperations.BinaryWrite | GeneratedOperations.JsonWrite)) != 0)
+                            constraints.Add("where " + parameter + " : class?");
+                        else if (family.NotNull[index])
                             constraints.Add("where " + parameter + " : notnull");
                         strategies.Add((parameter, parameter + "Formatter"));
                         break;

@@ -25,35 +25,79 @@ internal static class ConcurrentBagOwnerFile
         }
     }
 
+    /// <summary>Captures a checked reference snapshot and keeps its local storage alive through formatting.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="local">The nonnull bag expression.</param>
+    /// <param name="scalar">The element type spelling.</param>
+    /// <param name="needCount">Whether the writer needs an explicit count local.</param>
+    internal static void CaptureReferences(CodeWriter w, string local, string scalar, bool needCount)
+    {
+        const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+        w.Line(access + "BagSnapshotBuffer<" + scalar + "> buffer = default;");
+        w.Line("var snapshot = " + access + "CaptureConcurrentBagInAddOrder(" + local + ", ref buffer, out var rented);");
+        if (needCount)
+            w.Line("int count = snapshot.Length;");
+    }
+
+    /// <summary>Returns only a snapshot owned by the pool, including after a failed formatter call.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="scalar">The element type spelling.</param>
+    /// <param name="capture">Whether the reference snapshot can also use local storage.</param>
+    internal static void ReleaseSnapshot(CodeWriter w, string scalar, bool capture)
+    {
+        if (capture)
+            w.Line("if (rented is not null) global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(rented, clearArray: true);");
+        else
+            w.Line("if (pooled) global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(snapshot, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + scalar + ">());");
+    }
+
     /// <summary>Writes the complete bag snapshot with locks released before element formatting.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="set">The available formatter capabilities.</param>
     /// <param name="bag">The closed bag type.</param>
     /// <param name="scalar">The element type spelling.</param>
     /// <param name="owner">The existing element formatter.</param>
-    /// <param name="pooledSnapshot">Whether Core exposes the checked snapshot lease.</param>
-    internal static void WriteJsonSnapshot(CodeWriter w, SharedFormatterSet set, string bag, string scalar, string owner, bool pooledSnapshot)
+    internal static void WriteJsonSnapshot(CodeWriter w, SharedFormatterSet set, string bag, string scalar, string owner)
     {
-        AcquireSnapshot(w, "value", pooledSnapshot);
+        var contract = set.FindFormatter(bag);
+        bool capture = contract?.Supports("BagReferenceSnapshot") == true;
+        bool strings = capture && scalar == "string" && contract?.Supports("WriteJsonStringRun") == true;
+        if (capture)
+        {
+            w.Line("if (value.IsEmpty)");
+            w.Open();
+            w.Line("writer.WriteArrayEnd<TLuminProfile>();");
+            w.Line("return;");
+            w.Close();
+            CaptureReferences(w, "value", scalar, !strings);
+        }
+        else
+            AcquireSnapshot(w, "value", contract?.Supports("BagSnapshot") == true);
         w.Line("try");
         w.Open();
-        w.Line("if (count != 0)");
-        w.Open();
-        w.Line("bool isFirst = true;");
-        w.Line("ref var first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(snapshot);");
-        w.Line("int index = 0;");
-        w.Line("do");
-        w.Open();
-        w.Line("var item = " + w.A("Unsafe") + ".Add(ref first, (nint)(uint)index);");
-        JsonSequenceElementWriter.Emit(w, set, bag, scalar, owner);
-        w.Close();
-        w.Line("while (++index < count);");
-        w.Close();
+        if (strings)
+            w.Line("writer.WriteStringRun<TLuminProfile>(snapshot);");
+        else
+        {
+            w.Line("if (count != 0)");
+            w.Open();
+            w.Line("bool isFirst = true;");
+            w.Line(capture
+                ? "ref var first = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(snapshot);"
+                : "ref var first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(snapshot);");
+            w.Line("int index = 0;");
+            w.Line("do");
+            w.Open();
+            w.Line("var item = " + w.A("Unsafe") + ".Add(ref first, (nint)(uint)index);");
+            JsonSequenceElementWriter.Emit(w, set, bag, scalar, owner);
+            w.Close();
+            w.Line("while (++index < count);");
+            w.Close();
+        }
         w.Close();
         w.Line("finally");
         w.Open();
-        w.Line("if (pooled)");
-        w.Line("    global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(snapshot, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + scalar + ">());");
+        ReleaseSnapshot(w, scalar, capture);
         w.Close();
     }
 
@@ -341,7 +385,7 @@ internal static class ConcurrentBagOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("writer.WriteArrayStart<TLuminProfile>();");
-                    WriteJsonSnapshot(w, set, bag, scalar, elementOwner, set.FindFormatter(bag)?.Supports("BagSnapshot") == true);
+                    WriteJsonSnapshot(w, set, bag, scalar, elementOwner);
                     w.Blank();
                     w.Line("writer.WriteArrayEnd<TLuminProfile>();");
                     w.Close();
@@ -416,7 +460,7 @@ internal static class ConcurrentBagOwnerFile
                         {
                             w.Line("value.Add(run[0]);");
                             if (set.FindFormatter(bag)?.Supports("BagStagedAppend") == true)
-                                w.Line("if (runCount >= 32 && global::LuminPack.Code.LuminPackCollectionAccess.TryAppendStagedBag(value, runBuffer, runCount)) return;");
+                                w.Line("if (runCount >= 8 && global::LuminPack.Code.LuminPackCollectionAccess.TryAppendStagedBag(value, runBuffer, runCount)) return;");
                             w.Line("for (int i = 1; i < runCount; i++) value.Add(run[i]);");
                         });
                     }

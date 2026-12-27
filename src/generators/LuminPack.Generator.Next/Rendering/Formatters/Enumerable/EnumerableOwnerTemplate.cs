@@ -904,7 +904,7 @@ internal static class EnumerableOwnerTemplate
                     w.Blank();
                     if (concurrentBag)
                     {
-                        ConcurrentBagOwnerFile.WriteJsonSnapshot(w, set, sequence, scalar, elementOwner, context.Supports("BagSnapshot"));
+                        ConcurrentBagOwnerFile.WriteJsonSnapshot(w, set, sequence, scalar, elementOwner);
                         w.Line("writer.WriteArrayEnd<TLuminProfile>();");
                         w.Close();
                         w.Blank();

@@ -15,6 +15,7 @@ internal static class SerializerBagOrderRegression
         const string Raw = "TryWriteConcurrentBagRawInAddOrder";
         const string Lease = "RentConcurrentBagInAddOrder";
         const string Capture = "CaptureConcurrentBagInAddOrder";
+        const string Strings = "WriteStringRun";
         const string Root = "TryWriteRetainedBag";
         const string Record = "TryAllocateBagRecord";
         const string Fresh = "TryReadRawConcurrentBag";
@@ -36,7 +37,7 @@ internal static class SerializerBagOrderRegression
         string[] helpers = [Raw, Lease, Capture, Root, Append, Top, Traverse, Push, ReadRange, Seed, Publish, Record, Fresh, StackRecord];
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
-        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore], [Lease, Traverse, scalar[1], queue[1], Stage], [Root, Push, scalar[2]],
+        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore], [Lease, Traverse, scalar[1], queue[1], Stage], [Root, Push, scalar[2], Strings],
             [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -59,6 +60,9 @@ internal static class SerializerBagOrderRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale concurrent order capability in " + mode);
                 string all = string.Join("\n", generated);
+                bool snapshots = !missing.Contains(Lease) && !missing.Contains(Capture);
+                if (all.Contains(".WriteStringRun<TLuminProfile>(snapshot)", StringComparison.Ordinal) != (snapshots && !missing.Contains(Strings)))
+                    throw new InvalidOperationException("Incorrect JSON reference bag snapshot in " + mode);
                 if (all.Contains(".RestoreStackFromTop(", StringComparison.Ordinal) == missing.Contains(Restore) ||
                     all.Contains("LuminStaging<string>.Return(buffer, count)", StringComparison.Ordinal) == missing.Contains(Stage))
                     throw new InvalidOperationException("Incorrect stack staging or restoration in " + mode + " without " + string.Join(", ", missing));
@@ -113,6 +117,26 @@ internal static class SerializerBagOrderRegression
 
             [LuminPackOnSerializing]
             public void BeforeWrite() => OnWrite?.Invoke(Id);
+        }
+
+        [LuminPackable]
+        public sealed partial class TextItem
+        {
+            public string Name;
+        }
+
+        public sealed class SnapshotSink : System.Buffers.IBufferWriter<byte>
+        {
+            public readonly System.Buffers.ArrayBufferWriter<byte> Output = new(8);
+            public Action OnAdvance;
+            public Span<byte> GetSpan(int sizeHint = 0) => Output.GetSpan(sizeHint);
+            public Memory<byte> GetMemory(int sizeHint = 0) => Output.GetMemory(sizeHint);
+            public void Advance(int count)
+            {
+                Output.Advance(count);
+                OnAdvance?.Invoke();
+                OnAdvance = null;
+            }
         }
 
         [LuminPackable]
@@ -210,7 +234,7 @@ internal static class SerializerBagOrderRegression
                     throw new Exception("Concurrent scalar refill changed.");
 
                 using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
-                foreach (int size in new[] { 0, 7, 8, 31, 32, 64, 1024, 4097 })
+                foreach (int size in new[] { 0, 7, 8, 16, 31, 32, 64, 1024, 4097 })
                 {
                     int[] numbers = Enumerable.Range(0, size).ToArray();
                     var bag = new ConcurrentBag<int>(numbers);
@@ -229,6 +253,14 @@ internal static class SerializerBagOrderRegression
                     if (!ReferenceEquals(retained, target) || !bag.SequenceEqual(target)) throw new Exception("Bag reuse changed.");
                     target.Add(101);
                     if (!target.TryTake(out int last) || last != 101) throw new Exception("Lost owner state.");
+                    string jsonNumbers = LuminPackSerializer.SerializeJson(numbers);
+                    var jsonTarget = LuminPackSerializer.DeserializeJson<ConcurrentBag<int>>(jsonNumbers);
+                    if (!bag.SequenceEqual(jsonTarget)) throw new Exception("Fresh JSON bag changed order.");
+                    target.Add(-1);
+                    LuminPackSerializer.DeserializeJson(jsonNumbers, ref target);
+                    if (!ReferenceEquals(retained, target) || !bag.SequenceEqual(target)) throw new Exception("JSON bag reuse changed.");
+                    target.Add(102);
+                    if (!target.TryTake(out last) || last != 102) throw new Exception("Lost owner state after JSON refill.");
                 }
                 int[] values = { 5, -1, 3, 3, 99 };
                 string[] names = { "one", null, "", "three" };
@@ -247,6 +279,20 @@ internal static class SerializerBagOrderRegression
                     Item.OnWrite = null;
                     if (visited != size || !payload.SequenceEqual(LuminPackSerializer.Serialize(items)))
                         throw new Exception("Bag root did not retain its snapshot across a callback.");
+                    var texts = items.Select(item => new TextItem { Name = "name-" + item.Id }).ToArray();
+                    var jsonBag = new ConcurrentBag<TextItem>(texts);
+                    var sink = new SnapshotSink { OnAdvance = () => jsonBag.Clear() };
+                    using var state = new LuminPackWriterOptionalState();
+                    var writer = new LuminPack.Core.LuminPackJsonWriter(sink, state, 8);
+                    try
+                    {
+                        LuminPackSerializer.SerializeJson<ConcurrentBag<TextItem>, LuminPackUtf16LengthOptions>(ref writer, in jsonBag);
+                        if (!jsonBag.IsEmpty) throw new Exception("JSON output did not trigger a mutation during formatting.");
+                        writer.FlushToBufferWriter();
+                    }
+                    finally { writer.Dispose(); }
+                    if (System.Text.Encoding.Unicode.GetString(sink.Output.WrittenSpan) != LuminPackSerializer.SerializeJson(texts))
+                        throw new Exception("JSON bag lost its snapshot during output growth.");
                 }
 
                 foreach (bool json in new[] { false, true })

@@ -669,7 +669,11 @@ internal static class FormatterCapabilities
                     FormatterConcurrentTraits.HasBagReferenceSnapshot(compilation, named))
                     result.Add("BagReferenceSnapshot");
                 if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+                {
                     result.Add("BagStringRefill");
+                    if (FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", named.TypeArguments[0]))
+                        result.Add("WriteJsonStringRun");
+                }
             }
             if (FormatterConcurrentTraits.HasBagSnapshot(compilation, true))
                 result.Add("BagRawWrite");

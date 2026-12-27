@@ -458,13 +458,7 @@ internal sealed partial class EnumerableOwnerContext
         bool capture = Supports("BagReferenceSnapshot");
         string items = capture ? "snapshot" : "new global::System.ReadOnlySpan<" + Scalar + ">(snapshot, 0, count)";
         if (capture)
-        {
-            const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
-            W.Line(access + "BagSnapshotBuffer<" + Scalar + "> buffer = default;");
-            W.Line("var snapshot = " + access + "CaptureConcurrentBagInAddOrder(" + local + ", ref buffer, out var rented);");
-            if (!Forwarded || Text && Supports("WriteCheckedStringSpan"))
-                W.Line("int count = snapshot.Length;");
-        }
+            ConcurrentBagOwnerFile.CaptureReferences(W, local, Scalar, !Forwarded || Text && Supports("WriteCheckedStringSpan"));
         else
             ConcurrentBagOwnerFile.AcquireSnapshot(W, local, Supports("BagSnapshot"));
         W.Line("try");
@@ -498,10 +492,7 @@ internal sealed partial class EnumerableOwnerContext
         W.Close();
         W.Line("finally");
         W.Open();
-        if (capture)
-            W.Line("if (rented is not null) global::System.Buffers.ArrayPool<" + Scalar + ">.Shared.Return(rented, clearArray: true);");
-        else
-            W.Line("if (pooled) global::System.Buffers.ArrayPool<" + Scalar + ">.Shared.Return(snapshot, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Scalar + ">());");
+        ConcurrentBagOwnerFile.ReleaseSnapshot(W, Scalar, capture);
         W.Close();
     }
 
