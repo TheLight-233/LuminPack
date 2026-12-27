@@ -93,6 +93,19 @@ namespace LuminPack.Core
         {
             if (count == 0)
                 TryConsumeArrayStart<TOptions>();
+#if NET8_0_OR_GREATER
+            if (count == 0 && CurrentTokenType == JsonTokenType.ArrayStart && Depth is > 0 and <= 62 &&
+                (LuminPackMarshal.ConstantStringProfile<TOptions>() ||
+                 IsBuiltInStrictJson<TOptions>() && GrammarState == JsonStateValueOrEnd) &&
+                TryReadCurrentChar<TOptions>(out char head) && head == '{' && !IsCurrentContainerObject())
+            {
+                bool complete = default(TOptions).JsonByteCount(1) == 1
+                    ? TryCountObjectRun<TOptions, byte>(out count)
+                    : TryCountObjectRun<TOptions, char>(out count);
+                if (complete)
+                    return count;
+            }
+#endif
 
             while (Read<TOptions>())
             {
@@ -117,14 +130,23 @@ namespace LuminPack.Core
         /// <summary>Counts a plain integer prefix without copying the reader.</summary>
         /// <typeparam name="TCodeUnit">The UTF-8 byte or UTF-16 character.</typeparam>
         /// <param name="count">The number of verified integer tokens.</param>
-        /// <param name="next">The cursor just after the last verified integer.</param>
+        /// <param name="next">The cursor after the closing bracket on success or the end of the verified prefix on failure.</param>
         /// <returns>Whether a closing bracket follows the verified prefix.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private readonly bool TryCountPlainIntegerArray<TCodeUnit>(out int count, out int next)
+            where TCodeUnit : unmanaged => TryCountPlainIntegerArray<TCodeUnit>(Position, out count, out next);
+
+        /// <summary>Checks a sequence of integers at the beginning of an array or an array-valued property.</summary>
+        /// <typeparam name="TCodeUnit">The UTF-8 byte or UTF-16 character.</typeparam>
+        /// <param name="position">The byte offset just after the opening bracket.</param>
+        /// <param name="count">The number of verified integer tokens.</param>
+        /// <param name="next">The cursor after the closing bracket on success or the end of the verified prefix on failure.</param>
+        /// <returns>Whether the verified integers end at the closing bracket.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private readonly bool TryCountPlainIntegerArray<TCodeUnit>(int position, out int count, out int next)
             where TCodeUnit : unmanaged
         {
             int step = Unsafe.SizeOf<TCodeUnit>();
-            int position = Position;
             int limit = Buffer.Length - step;
             count = 0;
             next = position;
@@ -138,7 +160,10 @@ namespace LuminPack.Core
                 position = next;
                 int delimiter = ReadNonWhitespaceCodeUnit(ref source, ref position, limit, step);
                 if (delimiter == ']')
+                {
+                    next = position + step;
                     return true;
+                }
                 if (delimiter != ',')
                     return false;
                 position += step;

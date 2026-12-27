@@ -12,6 +12,90 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonContainerEndTest
 {
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks compact records and ordinary fallback against unaligned input and the enclosing array state.</summary>
+    /// <param name="depth">The number of open arrays before counting.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(62)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(193)]
+    public void ObjectRunsResumeAfterTheLastCompleteElement(int depth)
+    {
+        Check<TestStrictUtf8Token>(Encoding.UTF8);
+        Check<TestStrictUtf16Length>(Encoding.Unicode);
+        Check<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        Check<LuminPackFixedOptions<LuminPackUtf16TokenOptions>>(Encoding.Unicode);
+
+        void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            const string record = "{\"Name\":\"x,}\\\"\",\"Number\":-2.75e+6,\"Ok\":true,\"Value\":null,\"Ids\":[7,8,9]}";
+            const string plain = "{\"Id\":5,\"Name\":\"\u4e2d},{\u017d\",\"Values\":[1,-2,3]}";
+            string deepRecord = string.Concat(Enumerable.Repeat("{\"c\":", 64)) + "[1,2]" + new string('}', 64);
+            foreach (string item in new[] { "{}", "null", record, plain, "{\"a\":false}", "{\"x\":[]}", "{\"x\":[0,1, -1 ]}",
+                "{\"x\":{\"y\":{\"z\":[2,3]},\"a\":null},\"t\":{}}", deepRecord,
+                "{\"x\":[[1,2],null]}", "{\"x\":{\"y\":0}}", "[true, 0]", "  45", " \"\\u0065\"" })
+            {
+                string document = new string('[', depth) + plain + "," + item + "," + record + ",{}" + new string(']', depth);
+                byte[] bytes = [0xFF, .. encoding.GetBytes(document), 0xFF];
+                ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
+                var reader = new LuminPackJsonReader(ref input, null);
+                for (int i = 0; i < depth; i++)
+                    Assert.True(reader.Read<TOptions>());
+                int position = reader.Position;
+                byte grammar = reader.GrammarState;
+                ulong kinds = reader.ObjectContainerBits;
+                byte[]? deep = reader.DeepContainerKinds?.ToArray();
+                Assert.Equal(4, reader.CountArrayElements<TOptions>());
+                Assert.Equal(4, reader.CountArrayElements<TOptions>());
+                Assert.Equal(position, reader.Position);
+                Assert.Equal(depth, reader.Depth);
+                Assert.Equal(grammar, reader.GrammarState);
+                Assert.Equal(kinds, reader.ObjectContainerBits);
+                Assert.Equal(deep, reader.DeepContainerKinds);
+                Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
+                reader.Skip<TOptions>();
+                while (reader.Read<TOptions>()) { }
+                Assert.Equal(0, reader.Depth);
+                Assert.Equal(input.Length, reader.Position);
+            }
+        }
+    }
+
+    /// <summary>Strict lookahead must reject a bad suffix before any original element is reused.</summary>
+    [Fact]
+    public void MalformedRecordSuffixLeavesTheOriginalArrayUntouched()
+    {
+        const string first = "[{\"Id\":8,\"Text\":\"new\",\"Values\":[1,2,3]},";
+        foreach (string tail in new[] { "{", "{\"Id\":}", "{\"Id\":01}", "{\"Id\":1.}", "{\"Id\":1e-}", "{\"Id\":null,}",
+            "{\"Text\":\"x\\q\"}", "{\"Text\":\"a\nb\"}", "{\"Text\":\"unterminated}", "{\"x\":truee}", "{\"x\":nul}",
+            "{\"x\":{\"a\":0,}}", "{\"x\":{\"y\":{\"z\":7}}", "{\"a\":{}{\"k\":true}}", "{\"a\":{\"b\":0}{}}",
+            "{\"x\":[3,]}", "{\"x\":[-]}", "{\"x\":[1 2]}", "{\"x\":[2,3}", "{\"x\":false]", "null,", "{},", "{},null," })
+        {
+            string document = first + tail + "]";
+            Check<TestStrictUtf8Length>(Encoding.UTF8.GetBytes(document));
+            Check<TestStrictUtf16Token>(Encoding.Unicode.GetBytes(document));
+        }
+
+        static void Check<TOptions>(byte[] document) where TOptions : struct, ILuminPackOptions
+        {
+            var item = new JsonOrderedStagedModel { Id = 17, Text = "original", Values = new List<int> { 33 } };
+            var firstList = item.Values;
+            var values = new[] { item, new JsonOrderedStagedModel() };
+            var initial = values;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel[], TOptions>(document, ref values));
+            Assert.Same(initial, values);
+            Assert.Same(item, values[0]);
+            Assert.Equal(17, item.Id);
+            Assert.Equal("original", item.Text);
+            Assert.Same(firstList, item.Values);
+            Assert.Equal(33, Assert.Single(item.Values));
+        }
+    }
+#endif
+
     /// <summary>Checks the first token, a complete item, a trailing separator and an invalid token.</summary>
     /// <param name="text">The malformed array.</param>
     [Theory]
