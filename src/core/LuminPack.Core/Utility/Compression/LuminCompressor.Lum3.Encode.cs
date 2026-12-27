@@ -31,29 +31,50 @@ public static partial class LuminCompressor
 
         /// <summary>Hashes the low six or seven bytes of a word inside the probe guard.</summary>
         /// <typeparam name="T">The compile-time command or match profile.</typeparam>
-        /// <param name="word">The complete word at the current position.</param>
+        /// <param name="word">The low six or seven input bytes in little-endian order.</param>
         /// <returns>The bounded table index.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int Hash<T>(ulong word) where T : struct =>
             (int)(unchecked(word * (889523592379UL << (typeof(T) == typeof(TurboProfile) ? 8 : 16))) >> (64 - TableBits<T>()));
 
-        /// <summary>Returns the nearest 16-bit position congruent to the last insertion.</summary>
+        /// <summary>Identifies profiles whose entire input fits in a 16-bit position.</summary>
+        /// <typeparam name="T">The compile-time match profile.</typeparam>
+        /// <returns>True for inputs shorter than the history window.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool FitsWindow<T>() where T : struct =>
+            typeof(T) == typeof(TinyProfile) || typeof(T) == typeof(SmallProfile) || typeof(T) == typeof(NarrowProfile);
+
+        /// <summary>Inserts a position and returns the previous candidate in the 64 KiB window.</summary>
         /// <typeparam name="T">The compile-time command or match profile.</typeparam>
         /// <param name="ht">The first entry in the current position table.</param>
         /// <param name="position">The position being inserted.</param>
-        /// <param name="word">The complete word at the current position.</param>
-        /// <returns>The modular distance to the previous entry.</returns>
+        /// <param name="word">The low six or seven input bytes in little-endian order.</param>
+        /// <returns>The candidate position. A wrapped position equal to the probe is not a match.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int Probe<T>(ref ushort ht, int position, ulong word) where T : struct
         {
-            // The table starts at zero. All probes are ordered and use only earlier positions.
-            // Before wrapping the distance cannot exceed position. Afterwards position >= 65536.
             int hash = Hash<T>(word);
             ref ushort slot = ref Unsafe.Add(ref ht, (nint)(uint)hash);
-            int distance = (position - slot) & Mask;
+            int previous = slot;
             slot = unchecked((ushort)position);
-            return distance;
+            // An empty slot denotes byte zero. Ordered probes in a short input
+            // always point strictly backwards. Otherwise recover the most recent
+            // position with these low 16 bits, possibly the probe itself.
+            if (FitsWindow<T>())
+                return previous;
+            return position - ((position - previous) & Mask);
         }
+
+        /// <summary>Checks four input bytes and rejects a zero distance after a window wrap.</summary>
+        /// <typeparam name="T">The compile-time match profile.</typeparam>
+        /// <param name="source">The first byte of the input.</param>
+        /// <param name="position">The current probe position.</param>
+        /// <param name="candidate">An in-range position no later than the probe.</param>
+        /// <param name="word">The probe bytes in little-endian order.</param>
+        /// <returns>True for a matching prefix at a positive distance.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool Matches<T>(ref byte source, int position, int candidate, ulong word) where T : struct =>
+            (FitsWindow<T>() || candidate != position) && U32(ref source, candidate) == (uint)word;
 
         /// <summary>Returns the inline code and emits only the bytes that do not fit in it.</summary>
         /// <param name="output">The first byte of the block with room for both extensions.</param>
@@ -88,6 +109,7 @@ public static partial class LuminCompressor
 #endif
         private static int Encode<T>(ReadOnlySpan<byte> input, Span<byte> output) where T : struct
         {
+            System.Diagnostics.Debug.Assert(!FitsWindow<T>() || input.Length <= Mask);
             int slots = 1 << TableBits<T>();
             ushort[] positions = _positions ?? Array.Empty<ushort>();
             if (positions.Length < slots)
@@ -104,40 +126,40 @@ public static partial class LuminCompressor
             bool wide = typeof(T) == typeof(BalancedProfile) || typeof(T) == typeof(CompactProfile) || typeof(T) == typeof(TurboProfile);
             while (p <= stop)
             {
-                int misses = 0, distance;
+                int misses = 0, match;
                 // Four independent lookups overlap the dependent history loads. The furthest
                 // insertion is at +3. Even the earliest match advances at least four bytes.
                 for (int group = 0; group < 4; group++)
                 {
-                    int position = p;
+                    // Both hashes use at most seven low bytes, so each word supplies two probes.
                     ulong a = U64(ref s, p);
-                    int da = Probe<T>(ref ht, position, a);
-                    ulong b = U64(ref s, p + 1);
-                    int db = Probe<T>(ref ht, position + 1, b);
+                    int aPos = Probe<T>(ref ht, p, a);
+                    ulong b = a >> 8;
+                    int bPos = Probe<T>(ref ht, p + 1, b);
                     ulong c = U64(ref s, p + 2);
-                    int dc = Probe<T>(ref ht, position + 2, c);
-                    ulong d = U64(ref s, p + 3);
-                    int dd = Probe<T>(ref ht, position + 3, d);
-                    if (da != 0 && U32(ref s, p - da) == (uint)a)
+                    int cPos = Probe<T>(ref ht, p + 2, c);
+                    ulong d = c >> 8;
+                    int dPos = Probe<T>(ref ht, p + 3, d);
+                    if (Matches<T>(ref s, p, aPos, a))
                     {
-                        distance = da;
+                        match = aPos;
                         goto Found;
                     }
-                    if (db != 0 && U32(ref s, p + 1 - db) == (uint)b)
+                    if (Matches<T>(ref s, p + 1, bPos, b))
                     {
-                        distance = db;
+                        match = bPos;
                         p++;
                         goto Found;
                     }
-                    if (dc != 0 && U32(ref s, p + 2 - dc) == (uint)c)
+                    if (Matches<T>(ref s, p + 2, cPos, c))
                     {
-                        distance = dc;
+                        match = cPos;
                         p += 2;
                         goto Found;
                     }
-                    if (dd != 0 && U32(ref s, p + 3 - dd) == (uint)d)
+                    if (Matches<T>(ref s, p + 3, dPos, d))
                     {
-                        distance = dd;
+                        match = dPos;
                         p += 3;
                         goto Found;
                     }
@@ -148,9 +170,8 @@ public static partial class LuminCompressor
                 while (true)
                 {
                     ulong word = U64(ref s, p);
-                    int pos = p;
-                    distance = Probe<T>(ref ht, pos, word);
-                    if (distance != 0 && (uint)word == U32(ref s, p - distance))
+                    match = Probe<T>(ref ht, p, word);
+                    if (Matches<T>(ref s, p, match, word))
                         break;
                     int skip = (narrow || typeof(T) == typeof(CompactProfile)) ? (misses++ >> 4) | 1 : 1 + ((misses++ >> 4) << 2);
                     if (skip > stop - p)
@@ -159,7 +180,7 @@ public static partial class LuminCompressor
                 }
 
             Found:
-                int match = p - distance;
+                int distance = p - match;
                 ulong diff = U64(ref s, p + 4) ^ U64(ref s, match + 4);
                 int length;
                 if (diff != 0)

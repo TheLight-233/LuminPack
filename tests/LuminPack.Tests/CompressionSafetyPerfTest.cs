@@ -12,6 +12,7 @@ internal static class CompressionSafetyPerfTest
     public static void Run(List<string> results)
     {
         RunCase(results, nameof(TurboFrames), TurboFrames);
+        RunCase(results, nameof(Lum3WrappedProbes), Lum3WrappedProbes);
         RunCase(results, nameof(Lum3ShortDistanceTails), Lum3ShortDistanceTails);
         RunCase(results, nameof(TurboEntropyTables), TurboEntropyTables);
         RunCase(results, nameof(TurboHuffmanLaneBoundaries), TurboHuffmanLaneBoundaries);
@@ -75,6 +76,29 @@ internal static class CompressionSafetyPerfTest
                 Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(raw), "LUM3 round trip failed.");
                 if (profile == LuminCompression.Turbo)
                     Assert(frame.AsSpan().SequenceEqual(LuminCompressor.Compress(raw)), "Turbo must be the default.");
+            }
+        }
+    }
+
+    /// <summary>Checks that an empty hash slot cannot produce a self-match at a window boundary.</summary>
+    private static void Lum3WrappedProbes()
+    {
+        // End a long run so position 65536 occurs in each of the four ordered probes
+        // and in the first single probe. Its low 16 bits equal the empty slot value.
+        foreach (int offset in new[] { 0, 1, 2, 3, 16 })
+        {
+            byte[] input = new byte[65536 + 257];
+            int start = 65536 - offset;
+            for (int i = start; i < input.Length; i++)
+                input[i] = (byte)(1 + (i - start) % 251);
+            foreach (var profile in new[] { LuminCompression.Turbo, LuminCompression.Fast,
+                         LuminCompression.Balanced, LuminCompression.Compact })
+            {
+                byte[] frame = LuminCompressor.Compress(input, profile);
+                Assert(frame[8] == (profile == LuminCompression.Fast ? 1 : 6),
+                    "Window boundary input did not exercise the command encoder.");
+                Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(input),
+                    "Wrapped probe selected its own position.");
             }
         }
     }
