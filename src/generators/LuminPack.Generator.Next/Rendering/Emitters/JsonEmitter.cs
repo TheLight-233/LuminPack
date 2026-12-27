@@ -626,7 +626,7 @@ internal static class JsonEmitter
         bool shareText = ShareTextReads(model);
         var runs = FindGeneratedInt32Runs(model);
         // Keep the integer cursor runs intact and bound the number of extra comparisons in large models.
-        bool adjacent = model.FollowingJsonProperty && model.Utf8Literals && fresh && runs == null && members.Length <= 32;
+        bool adjacent = model.FollowingJsonProperty && model.Utf8Literals && runs == null && members.Length <= 32;
         var body = new List<string>();
         if (model.IsStruct)
         {
@@ -701,7 +701,15 @@ internal static class JsonEmitter
         body.Add("while (true)");
         body.Add("{");
         body.Add("int propertyIndex = nextPropertyIndex;");
-        body.Add("if (!" + helper + ".TryReadOrderedJsonProperty<" + Profile + ">(ref reader, propertyIndex))");
+        string ordered = helper + ".TryReadOrderedJsonProperty<" + Profile + ">(ref reader, propertyIndex)";
+        if (adjacent && members.Length > 1)
+        {
+            // Keep the first name's length constant where ordered objects enter the field loop.
+            string first = Member(members[0]);
+            ordered = "(propertyIndex == 0 ? reader.TryReadPropertyName<" + Profile + ">(" + helper + ".Utf8." + first +
+                ", " + helper + ".Utf16." + first + ") : " + ordered + ")";
+        }
+        body.Add("if (!" + ordered + ")");
         body.Add("{");
         body.Add("if (!reader.Read<" + Profile + ">() || reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
         body.Add("\tbreak;");

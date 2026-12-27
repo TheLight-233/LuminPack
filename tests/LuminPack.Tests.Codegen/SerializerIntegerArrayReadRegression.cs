@@ -79,6 +79,8 @@ internal static class SerializerIntegerArrayReadRegression
                 if (fresh != (metadata == noStrict ? 0 : listRun ? 3 : 2))
                     throw new InvalidOperationException("Incorrect strict array eligibility in " + mode + " with " + fresh + " calls.");
                 if (all.Contains(".TryReadFollowingProperty<", StringComparison.Ordinal) != (metadata != noFollowing) ||
+                    all.Contains(".Utf8Head.StagedCount,", StringComparison.Ordinal) != (metadata != noFollowing) ||
+                    all.Contains("propertyIndex == 0 ? reader.TryReadPropertyName<", StringComparison.Ordinal) != (metadata != noFollowing) ||
                     !all.Contains(".TryReadOrderedJsonProperty<", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect adjacent property selection or fallback in " + mode);
                 int strings = all.Split(".ReadFreshStringRun<", StringSplitOptions.None).Length - 1;
@@ -146,7 +148,11 @@ internal static class SerializerIntegerArrayReadRegression
             public int Value;
             [LuminPackIgnore] public int Other;
         }
-        [LuminPackable] public sealed partial class InitializedItem { public string Name = "default"; }
+        [LuminPackable] public sealed partial class InitializedItem
+        {
+            public string Name = "default";
+            public int StagedCount;
+        }
         [LuminPackable] public sealed partial class ObservedItem
         {
             public string Name;

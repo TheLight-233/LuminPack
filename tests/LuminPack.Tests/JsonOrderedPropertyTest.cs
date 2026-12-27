@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using LuminPack.Core;
+using LuminPack.Attribute;
 using System.Text;
 using LuminPack;
 using LuminPack.Option;
@@ -10,6 +11,33 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json ordered property test functionality.</summary>
 public class JsonOrderedPropertyTest
 {
+    /// <summary>Exercises a staged class with a former name, duplicate field, nested list and escaped name.</summary>
+    /// <param name="utf8">Whether to read strict UTF-8 instead of UTF-16.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AdjacentStagedFieldsPreserveReuseAndFallback(bool utf8)
+    {
+        const string input = "{\"oldId\":9,\"Text\":\"before\",\"Values\":[1,2],\"Id\":5," +
+            "\"T\\u0065xt\":\"after\",\"Values\":[7,8,9],\"Unknown\":null}";
+        var target = new JsonOrderedStagedModel();
+        var list = target.Values;
+        if (utf8)
+            LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel, TestStrictUtf8Length>(Encoding.UTF8.GetBytes(input), ref target);
+        else
+            LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel, TestStrictUtf16Length>(Encoding.Unicode.GetBytes(input), ref target);
+        Assert.Equal(5, target.Id);
+        Assert.Equal("after", target.Text);
+        Assert.Same(list, target.Values);
+        Assert.Equal(new[] { 7, 8, 9 }, list);
+
+        const string ordered = "{\"Id\":3,\"Text\":null,\"Values\":[5]}";
+        var fresh = LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel>(ordered);
+        Assert.Equal(3, fresh.Id);
+        Assert.Null(fresh.Text);
+        Assert.Equal(new[] { 5 }, fresh.Values);
+    }
+
     /// <summary>Verifies generic name collisions and empty contracts in both encodings and grammar modes.</summary>
     [Fact]
     public void GenericNamesAndEmptyContractsKeepTheirOrderedPaths()
@@ -328,4 +356,13 @@ public class JsonOrderedPropertyTest
             return $"{matched}|{reader.Position}|{reader.CurrentTokenType}|{reader.Depth}|{reader.GrammarState}|{reader.ObjectContainerBits}|{reader.Utf8StringScratch?.Length}|{reader.Utf16StringScratch?.Length}|{value}|{failure}";
         }
     }
+}
+
+/// <summary>Stages member values before publishing an initialized object.</summary>
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+public sealed partial class JsonOrderedStagedModel
+{
+    [LuminPackOldName("oldId")] public int Id;
+    public string? Text = "default";
+    public List<int> Values = new();
 }
