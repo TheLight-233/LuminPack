@@ -26,11 +26,7 @@ internal static class FormatterCapabilities
                 result.Add("ReadJsonFloatingPointRows");
             if (modern && !unity && array.IsSZArray && array.ElementType.SpecialType == SpecialType.System_String)
             {
-                var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(array.ElementType);
-                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span))
-                    result.Add("ReadJsonStringRun");
-                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing: true))
-                    result.Add("ReadExistingJsonStrings");
+                JsonStringArrayCapabilities(compilation, array.ElementType, result);
                 if (FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", array.ElementType))
                     result.Add("WriteJsonStringRun");
             }
@@ -62,6 +58,8 @@ internal static class FormatterCapabilities
             bool listInterface = SequenceInterface(definition);
             if (definition == "System.Collections.Generic.List" || listInterface)
             {
+                if (listInterface && FormatterRuntimeTraits.HasJsonStringArrayPrefix(compilation))
+                    result.Add("MatchJsonStringArray");
                 var text = named.TypeArguments[0];
                 var list = listInterface ? compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")?.Construct(text) : named;
                 if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, list))
@@ -364,10 +362,14 @@ internal static class FormatterCapabilities
                 named.TypeArguments[0].SpecialType == SpecialType.System_String &&
                 FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))
                 result.Add("ReadImmutableListStrings");
-            if (concrete == "ImmutableArray" && modern && !unity &&
-                named.TypeArguments[0].SpecialType == SpecialType.System_String &&
-                FormatterImmutableTraits.HasChangedStrings(compilation))
-                result.Add("ReadChangedUtf16LengthStrings");
+            if (concrete == "ImmutableArray" && modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+            {
+                JsonStringArrayCapabilities(compilation, named.TypeArguments[0], result);
+                if (FormatterRuntimeTraits.HasStrictJsonProfile(compilation))
+                    result.Add("StrictJsonTextCandidate");
+                if (FormatterImmutableTraits.HasChangedStrings(compilation))
+                    result.Add("ReadChangedUtf16LengthStrings");
+            }
             if (concrete == "ImmutableArray" && modern && !unity && named.TypeArguments[0].IsUnmanagedType &&
                 named.TypeArguments[0].OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
                 FormatterImmutableTraits.HasRawArrayReader(compilation))
@@ -1205,6 +1207,21 @@ internal static class FormatterCapabilities
     internal static bool SequenceInterface(string definition) => definition is "System.Collections.Generic.IEnumerable" or
         "System.Collections.Generic.ICollection" or "System.Collections.Generic.IReadOnlyCollection" or
         "System.Collections.Generic.IList" or "System.Collections.Generic.IReadOnlyList";
+
+    /// <summary>Captures independent runtime operations for exact mutable or immutable text storage.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="element">The string element type.</param>
+    /// <param name="result">The closed formatter's capabilities.</param>
+    private static void JsonStringArrayCapabilities(Compilation compilation, ITypeSymbol element, List<string> result)
+    {
+        var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(element);
+        if (FormatterRuntimeTraits.HasJsonStringArrayPrefix(compilation))
+            result.Add("MatchJsonStringArray");
+        if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span))
+            result.Add("ReadJsonStringRun");
+        if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing: true))
+            result.Add("ReadExistingJsonStrings");
+    }
 
     /// <summary>Captures optional kernels for the exact element types of contiguous sequences.</summary>
     /// <param name="compilation">The actual consumer metadata.</param>

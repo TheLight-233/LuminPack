@@ -28,6 +28,7 @@ internal static class SerializerIntegerArrayReadRegression
         var noFollowing = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFollowingProperty"));
         var noStringReader = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadFreshStringRun"));
         var noExistingStrings = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadExistingStringRun"));
+        var noPrefix = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.CountAndMatchStringArray"));
         var noStringWriter = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.WriteStringRun"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
@@ -37,7 +38,7 @@ internal static class SerializerIntegerArrayReadRegression
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
             foreach (var metadata in new[] { original, reduced, noLocal, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing,
-                noStringReader, noExistingStrings, noStringWriter, noAppend, original })
+                noStringReader, noExistingStrings, noPrefix, noStringWriter, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -93,6 +94,8 @@ internal static class SerializerIntegerArrayReadRegression
                     !all.Contains(".TryReadOrderedJsonProperty<", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect adjacent property selection or fallback in " + mode);
                 int strings = all.Split(".ReadFreshStringRun<", StringSplitOptions.None).Length - 1;
+                if (all.Contains(".CountAndMatchStringArray<", StringComparison.Ordinal) == (metadata == noPrefix))
+                    throw new InvalidOperationException("Stale JSON array prefix selection in " + mode);
                 int existing = all.Split(".ReadExistingStringRun<", StringSplitOptions.None).Length - 1;
                 int stringWrites = all.Split(".WriteStringRun<", StringSplitOptions.None).Length - 1;
                 if (strings != (metadata == noStringReader ? 0 : 2) || existing != (metadata == noExistingStrings ? 0 : 3) ||

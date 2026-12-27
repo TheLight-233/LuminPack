@@ -5,6 +5,14 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Shares optional JSON string reads between concrete and interface collection owners.</summary>
 internal static class JsonStringRunReader
 {
+    /// <summary>Selects checked lookahead with a verified prefix when the owner has exact string slots.</summary>
+    /// <param name="match">Whether the runtime supplies the prefix reader.</param>
+    /// <param name="prior">The available string array or span.</param>
+    /// <returns>The array count expression, declaring a matched prefix on the specialized path.</returns>
+    internal static string CountArray(bool match, string prior) => match
+        ? "reader.CountAndMatchStringArray<TLuminProfile>(" + prior + ", out int matched)"
+        : "reader.CountArrayElements<TLuminProfile>()";
+
     /// <summary>Uses the existing array slots after the caller has proved the array type and count.</summary>
     /// <param name="w">The source writer inside the indexed loop.</param>
     /// <param name="slots">The span expression starting at the first unread element.</param>

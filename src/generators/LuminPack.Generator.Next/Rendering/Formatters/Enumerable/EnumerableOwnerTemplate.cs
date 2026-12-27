@@ -1119,7 +1119,8 @@ internal static class EnumerableOwnerTemplate
                         string array = ContiguousOwnerFile.ArrayType(scalar);
                         string capacity = context.Supports("InterfaceJsonCapacity") ? "reader.GetArrayCapacityHint<TLuminProfile>(10)" : string.Empty;
                         w.Line("if (value is " + array + " existingArray && existingArray.GetType() == typeof(" + array + ") &&");
-                        w.Line("    reader.CountArrayElements<TLuminProfile>() == existingArray.Length)");
+                        string countArray = JsonStringRunReader.CountArray(context.Text && context.Supports("MatchJsonStringArray"), "existingArray");
+                        w.Line("    " + countArray + " == existingArray.Length)");
                         w.Open();
                         ReadJsonArraySlots("existingArray", integerRead);
                         w.Blank();
@@ -1179,7 +1180,8 @@ internal static class EnumerableOwnerTemplate
                         // stages the elements in a pooled array.
                         string pool = "global::System.Buffers.ArrayPool<" + scalar + ">.Shared";
                         w.Line("if (value is not null && value.GetType() == typeof(" + sequence + ") &&");
-                        w.Line("    reader.CountArrayElements<TLuminProfile>() == value.Length)");
+                        string countArray = JsonStringRunReader.CountArray(context.Text && context.Supports("MatchJsonStringArray"), "value");
+                        w.Line("    " + countArray + " == value.Length)");
                         w.Open();
                         ReadJsonArraySlots("value", null);
                         w.Blank();
@@ -1408,11 +1410,12 @@ internal static class EnumerableOwnerTemplate
         void ReadJsonArraySlots(string array, string? directRead)
         {
             // Each caller has checked exact array identity and length before borrowing its slots.
+            bool match = context.Text && context.Supports("MatchJsonStringArray");
             w.Line("int length = " + array + ".Length;");
-            w.Line("if (length != 0)");
+            w.Line(match ? "if (length > matched)" : "if (length != 0)");
             w.Open();
             w.Line("ref var first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(" + array + ");");
-            w.Line("int index = 0;");
+            w.Line(match ? "int index = matched;" : "int index = 0;");
             w.Line("do");
             w.Open();
             w.Line("reader.Read<TLuminProfile>();");

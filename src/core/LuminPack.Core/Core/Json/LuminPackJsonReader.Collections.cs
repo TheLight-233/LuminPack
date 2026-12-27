@@ -59,9 +59,10 @@ namespace LuminPack.Core
 
         /// <summary>Isolates mutable deep grammar storage for profiles that may need it.</summary>
         /// <typeparam name="TOptions">The original document profile.</typeparam>
+        /// <param name="prefix">Values already verified before the current lookahead position.</param>
         /// <returns>The number of complete elements in the current array.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private int CountArrayElementsWithGrammarStorage<TOptions>() where TOptions : struct, ILuminPackOptions
+        private int CountArrayElementsWithGrammarStorage<TOptions>(int prefix = 0) where TOptions : struct, ILuminPackOptions
         {
             var scan = this;
             // Deep grammar storage is mutable; a lookahead must own its copy.
@@ -74,7 +75,7 @@ namespace LuminPack.Core
                     scan.DeepContainerKinds = ArrayPool<byte>.Shared.Rent(DeepContainerKinds.Length);
                     new ReadOnlySpan<byte>(DeepContainerKinds).CopyTo(scan.DeepContainerKinds);
                 }
-                return scan.CountArrayElementsCore<TOptions>();
+                return scan.CountArrayElementsCore<TOptions>(prefix);
             }
             finally
             {

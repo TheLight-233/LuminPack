@@ -487,12 +487,20 @@ internal static class ContiguousOwnerFile
                 Publish(w);
         }
 
-        void ReadSeededString(CodeWriter w, bool json, string target, string seed)
+        void ReadSeededString(CodeWriter w, bool json, string target, string seed, bool suffix = false)
         {
             if (json)
             {
                 w.Line("string? " + target + " = " + seed + ";");
                 w.Line("reader.Read<TLuminProfile>();");
+                if (suffix)
+                {
+                    w.Line("if (changed is not null)");
+                    w.Open();
+                    w.Line("int taken = reader.ReadExistingStringRun<TLuminProfile>(new global::System.Span<string>(changed, i, length - i));");
+                    w.Line("if (taken != 0) { i += taken - 1; continue; }");
+                    w.Close();
+                }
                 w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref " + target + ");");
             }
             else
@@ -507,7 +515,12 @@ internal static class ContiguousOwnerFile
             const string profile = "typeof(TLuminProfile)";
             w.Line("if (!value.IsDefault && value.Length == length &&");
             if (json)
-                w.Line("    global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>(includeTokens: true))");
+            {
+                const string trusted = "global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>(includeTokens: true)";
+                w.Line(model.Supports("StrictJsonTextCandidate")
+                    ? "    (" + trusted + " || global::LuminPack.Core.LuminPackJsonReader.IsBuiltInStrictJson<TLuminProfile>()))"
+                    : "    " + trusted + ")");
+            }
             else
             {
                 w.Line("    (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
@@ -523,10 +536,11 @@ internal static class ContiguousOwnerFile
             w.Open();
             w.Line("var prior = value.AsSpan();");
             w.Line("string[]? changed = null;");
-            w.Line("for (int i = 0; i < length; i++)");
+            string start = json && model.Supports("MatchJsonStringArray") ? "matched" : "0";
+            w.Line("for (int i = " + start + "; i < length; i++)");
             w.Open();
             w.Line("string? previous = prior[i];");
-            ReadSeededString(w, json, "decoded", "previous");
+            ReadSeededString(w, json, "decoded", "previous", json && model.Supports("ReadExistingJsonStrings"));
             if (json)
             {
                 w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
@@ -778,6 +792,7 @@ internal static class ContiguousOwnerFile
                 w.Indented(() => w.Line("value.RemoveRange(count, value.Count - count);"));
                 return;
             }
+            bool match = element.Type == "string" && model.Supports("MatchJsonStringArray");
             bool pooled = shape is ContiguousShape.Array or ContiguousShape.ImmutableArray;
             if (pooled)
             {
@@ -794,7 +809,7 @@ internal static class ContiguousOwnerFile
                 if (shape == ContiguousShape.Array)
                 {
                     w.Line("if (value is not null && value.GetType() == typeof(" + model.Type + ") &&");
-                    w.Line("    reader.CountArrayElements<TLuminProfile>() == value.Length)");
+                    w.Line("    " + JsonStringRunReader.CountArray(match, "value") + " == value.Length)");
                     w.Open();
                     w.Line("int length = value.Length;");
                     w.Line("var items = " + Marshal + ".CreateSpan(ref " + Marshal + ".GetNotNullArrayReference(value), length);");
@@ -809,7 +824,8 @@ internal static class ContiguousOwnerFile
                 w.Line("else");
                 w.Open();
             }
-            w.Line("int length = reader.CountArrayElements<TLuminProfile>();");
+            string prior = shape == ContiguousShape.ImmutableArray ? "value.AsSpan()" : "value";
+            w.Line("int length = " + JsonStringRunReader.CountArray(match, prior) + ";");
             if (set.Options?.Net8 == true && shape == ContiguousShape.ImmutableArray && element.Type == "string")
                 ReadImmutableStrings(w, json: true);
             Prepare(w);
@@ -861,7 +877,7 @@ internal static class ContiguousOwnerFile
             w.Line("capacity = larger.Length;");
             w.Line("first = ref " + Marshal + ".GetNotNullArrayReference(larger);");
             w.Close();
-            bool stringRun = shape == ContiguousShape.Array && element.Type == "string" && model.Supports("ReadJsonStringRun");
+            bool stringRun = element.Type == "string" && model.Supports("ReadJsonStringRun");
             if (stringRun)
             {
                 w.Line("int taken = reader.ReadFreshStringRun<TLuminProfile>(new global::System.Span<string>(buffer, count, capacity - count));");
@@ -893,11 +909,12 @@ internal static class ContiguousOwnerFile
         void ReadSlots(CodeWriter w, bool json)
         {
             bool readLocal = !json && localRead;
-            w.Line("if (length > 0)");
+            bool match = json && element.Type == "string" && model.Supports("MatchJsonStringArray");
+            w.Line(match ? "if (length > matched)" : "if (length > 0)");
             w.Open();
             bool fixedPrefix = readLocal && BinaryObjectWindow.CanRead(set, model, element, slotRecord);
             w.Line("ref var firstItem = ref " + MemoryMarshal + ".GetReference(items);");
-            w.Line("int index = 0;");
+            w.Line(match ? "int index = matched;" : "int index = 0;");
             if (fixedPrefix)
             {
                 // Arrays and lists have already published their storage. A complete prefix
@@ -925,7 +942,7 @@ internal static class ContiguousOwnerFile
             if (json)
             {
                 w.Line("reader.Read<TLuminProfile>();");
-                if (shape == ContiguousShape.Array && element.Type == "string" && model.Supports("ReadExistingJsonStrings"))
+                if (shape is ContiguousShape.Array or ContiguousShape.ImmutableArray && element.Type == "string" && model.Supports("ReadExistingJsonStrings"))
                     JsonStringRunReader.ArraySlots(w, "items.Slice(index)");
                 if (element.Definition == FormatterDefinitions.Scalar)
                     JsonIntegerRunReader.RejectNestedNumber(w, element.Type);
