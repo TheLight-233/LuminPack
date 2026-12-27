@@ -55,7 +55,7 @@ public static partial class LuminPackMarshal
         }
     }
 
-    /// <summary>Reads a JSON array over the string prefix of an existing dense set.</summary>
+    /// <summary>Reads a JSON string array into a prepared set or over an existing dense prefix.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="reader">The checked reader after the opening bracket.</param>
     /// <param name="set">The original implementation, or null.</param>
@@ -65,53 +65,62 @@ public static partial class LuminPackMarshal
     public static HashSet<string?>? TryReadJsonStringSet<TOptions>(scoped ref LuminPackJsonReader reader, HashSet<string?>? set, bool reuse)
         where TOptions : struct, ILuminPackOptions
     {
-        if (set is null || set.Count is < 16 or > 4096 || !LuminPackJsonReader.CanStageCollection<TOptions>() ||
+        if (set is null || set.Count > 4096 || !LuminPackJsonReader.CanStageCollection<TOptions>() ||
             !CanRetainStringSet(set, out var view))
             return null;
+
         int count = view._count;
+        if (count < 3)
+        {
+            if (reuse && count == 0 && Unsafe.SizeOf<IntPtr>() == 8 && !UsesLegacyHashTableFreeEntryEncoding &&
+                view._buckets.Length is >= 8 and <= 8192 && default(TOptions).JsonByteCount(1) == sizeof(char))
+                return ReadNewJsonStringSet<TOptions>(ref reader, set, view);
+            return null;
+        }
+
         ref var first = ref GetNotNullArrayReference(view._entries);
         HashSet<string?>? target = null;
         int matched = 0;
         try
         {
-            while (reader.Read<TOptions>())
+            while (matched < count)
             {
-                if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.ArrayEnd)
-                    break;
-                if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.ObjectEnd)
+                string? prior = Unsafe.Add(ref first, matched).Value;
+                if (!ReadJsonSetString<TOptions>(ref reader, prior, out var item))
+                    return target = PublishStringSetPrefix(set, view, matched, count, reuse);
+                if (ReferenceEquals(prior, item))
+                {
+                    matched++;
                     continue;
-                string? prior = target is null && matched < count ? Unsafe.Add(ref first, (nint)(uint)matched).Value : null;
-                string item = prior!;
-                if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.Null)
-                    item = null!;
-                else
-                {
-                    if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.String)
-                        LuminPackExceptionHelper.ThrowInvalidOperationException("Expected string token");
-                    reader.Read<TOptions>(ref item);
                 }
-                if (target is null)
+
+                if (!UsesLegacyHashTableFreeEntryEncoding && view._comparer is not null)
                 {
-                    if (matched < count && ReferenceEquals(prior, item))
+                    target = reuse ? set : new HashSet<string?>(count);
+                    if (reuse || (CanRetainStringSet(target, out var destination) && destination._entries.Length >= count &&
+                        ReferenceEquals(destination._comparer, view._comparer)))
                     {
-                        matched++;
-                        continue;
+                        ReadChangedJsonSet<TOptions>(ref reader, target, view, matched, count, item, reuse);
+                        return target;
                     }
-                    target = PublishStringSetPrefix(set, view, matched, count, reuse);
                 }
+                target = PublishStringSetPrefix(set, view, matched, count, reuse);
                 target.Add(item);
+                break;
             }
+            target ??= PublishStringSetPrefix(set, view, matched, count, reuse);
+            ReadJsonSetTail<TOptions>(ref reader, target);
+            return target;
         }
         finally
         {
             if (target is null && reuse)
-                target = PublishStringSetPrefix(set, view, matched, count, true);
+                PublishStringSetPrefix(set, view, matched, count, true);
         }
-        return target ?? PublishStringSetPrefix(set, view, matched, count, false);
     }
 
     /// <summary>Checks the exact set, default equality, layout and dense slot bounds before any decoding.</summary>
-    /// <param name="set">A nonempty previously populated set.</param>
+    /// <param name="set">A previously populated or presized set.</param>
     /// <param name="view">The checked modern entry view.</param>
     /// <returns>Whether every slot through Count is live and safe to read.</returns>
     private static bool CanRetainStringSet(HashSet<string?> set, out HashSetView<string?> view) =>

@@ -45,12 +45,29 @@ internal static class HashSetOwnerFile
             w.Line("int capacity = global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>()");
             w.Line("    ? reader.GetArrayCapacityHint<TLuminProfile>(128) : 0;");
             w.Line("value = new " + c.Sequence + "((uint)capacity <= 4096u ? capacity : 0);");
+            ReadFreshJsonStrings(c, "value");
             w.Close();
         }
         else
             w.Indented(() => w.Line("value = new " + c.Sequence + "();"));
         w.Line("else");
         w.Indented(() => w.Line("value.Clear();"));
+    }
+
+    /// <summary>Lets the runtime check a presized string set against the shared key index.</summary>
+    /// <param name="c">The current set or interface formatter.</param>
+    /// <param name="target">The concrete set, private until completion for an interface.</param>
+    internal static void ReadFreshJsonStrings(EnumerableOwnerContext c, string target)
+    {
+        if (!c.Text || !c.Supports("JsonStringSetRefill"))
+            return;
+        var w = c.W;
+        w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryReadJsonStringSet<TLuminProfile>(");
+        w.Line("    ref reader, " + target + ", true) is { } prepared)");
+        w.Open();
+        w.Line("value = prepared;");
+        w.Line("return;");
+        w.Close();
     }
 
     /// <summary>Writes a nonempty or empty raw set to its fixed destination without copying writer state.</summary>

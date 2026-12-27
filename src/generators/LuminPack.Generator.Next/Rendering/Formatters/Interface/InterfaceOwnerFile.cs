@@ -406,6 +406,8 @@ internal static class InterfaceOwnerFile
         }
         c.W.Line("var staged = new global::System.Collections.Generic.HashSet<" + c.Scalar + ">(" +
             (sizing ? "(uint)capacity <= 4096u ? capacity : 0" : "") + ");");
+        if (sizing)
+            HashSetOwnerFile.ReadFreshJsonStrings(c, "staged");
     }
 
     /// <summary>Reads set.</summary>

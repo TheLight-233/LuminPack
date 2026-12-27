@@ -211,6 +211,86 @@ public sealed class HashSetStringRefillTest
         }
     }
 
+    /// <summary>Checks later seeds after compaction, duplicate tails and publication at an invalid token.</summary>
+    /// <param name="count">The original dense count.</param>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(8)]
+    [InlineData(257)]
+    public void ChangedJsonSetsKeepMatchingSuffixesAndPublishOnlyDecodedItems(int count)
+    {
+        var prior = Enumerable.Range(0, count).Select(i => "original-" + i).ToArray();
+        var old = new HashSet<string>(prior);
+        var target = old;
+        var changed = prior.ToArray();
+        changed[1] = prior[0];
+        var json = LuminPackSerializer.SerializeJson(changed).Replace("original-2", "orig\\u0069nal-2");
+        using var enumerator = old.GetEnumerator();
+        LuminPackSerializer.DeserializeJson(json, ref target);
+        Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+        Assert.Same(old, target);
+        Assert.Equal(changed.Distinct(), target);
+        Assert.True(target.TryGetValue(prior[^1], out var last));
+        Assert.Same(prior[^1], last);
+        Assert.True(target.Add("extra"));
+        Assert.True(target.Remove(prior[^1]));
+
+        target = new HashSet<string>(prior);
+        ISet<string> mutable = target;
+        IReadOnlySet<string> view = target;
+        string invalid = "[\"new\",null,null,\"new\",42]";
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref mutable));
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref view));
+        Assert.Same(target, mutable);
+        Assert.Same(target, view);
+        Assert.Equal(prior, target);
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref target));
+        Assert.Equal(new[] { "new", null! }, target);
+        Assert.True(target.Remove("new"));
+        Assert.True(target.Remove(null!));
+        Assert.True(target.Add(prior[1]));
+    }
+
+    /// <summary>Fresh JSON reads with the same capacity must check each key and keep their own links.</summary>
+    [Fact]
+    public void RepeatedJsonSetsValidateEveryKeyAndOwnIndependentTables()
+    {
+        string[] keys = Enumerable.Range(0, 128).Select(i => "shared-json-key-" + i).ToArray();
+        string json = LuminPackSerializer.SerializeJson(keys);
+        for (int pass = 0; pass < 5; pass++)
+        {
+            var target = LuminPackSerializer.DeserializeJson<HashSet<string>>(json);
+            Assert.Equal(keys, target);
+            Assert.True(target.Remove(keys[0]));
+            Assert.True(target.Add("local-change"));
+            target.EnsureCapacity(512);
+            var first = LuminPackSerializer.DeserializeJson<ISet<string>>(json);
+            var second = LuminPackSerializer.DeserializeJson<IReadOnlySet<string>>(json);
+            Assert.Equal(keys, first);
+            first.Clear();
+            Assert.True(second.SetEquals(keys));
+            Assert.True(target.Contains("local-change"));
+        }
+
+        var prepared = new HashSet<string>(keys.Length);
+        var shortJson = LuminPackSerializer.SerializeJson(keys[..65]);
+        var failed = shortJson[..^1] + ",42]";
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(failed, ref prepared));
+        Assert.Equal(keys.Take(65), prepared);
+        foreach (string key in keys[..65])
+            Assert.True(prepared.Remove(key));
+        prepared.Clear();
+        var edited = keys.Append("longer").ToArray();
+        edited[1] = keys[0];
+        edited[44] = null!;
+        edited[80] = "shared-json-key-X";
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(edited), ref prepared);
+        Assert.Equal(edited.Distinct(), prepared);
+        foreach (string key in edited.Distinct())
+            Assert.True(prepared.Remove(key));
+        Assert.Empty(prepared);
+    }
+
     /// <summary>A binary element failure leaves no published entries and JSON preserves exactly the decoded prefix.</summary>
     [Fact]
     public void FailedReadsKeepTheFormatSpecificPublicationBoundary()
