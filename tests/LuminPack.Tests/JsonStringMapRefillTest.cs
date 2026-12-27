@@ -2,6 +2,7 @@
 using System.Collections.ObjectModel;
 using System.Text;
 using LuminPack;
+using LuminPack.Attribute;
 using LuminPack.Option;
 using Xunit;
 
@@ -11,6 +12,76 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonStringMapRefillTest
 {
+    /// <summary>A fresh object map publishes each previous pair before invoking the next callback.</summary>
+    /// <param name="replace">Whether a callback replaces the map or mutates its published storage.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FreshObjectMapRespectsEachLiveCallbackDestination(bool replace)
+    {
+        var source = Enumerable.Range(0, 18).ToDictionary(i => "key-" + i, i => new JsonMapRecord { Number = i });
+        string json = LuminPackSerializer.SerializeJson(source).Replace("key-5", "key-\\u0035");
+        for (int pass = 0; pass < 4; ++pass)
+            Assert.Equal(18, LuminPackSerializer.DeserializeJson<Dictionary<string, JsonMapRecord>>(json).Count);
+
+        Dictionary<string, JsonMapRecord> target = null!;
+        int calls = 0;
+        JsonMapRecord.OnCreate = () =>
+        {
+            Assert.NotNull(target);
+            Assert.False(target.ContainsKey("key-" + calls));
+            if (calls != 0)
+                Assert.Equal(calls - 1, target["key-" + (calls - 1)].Number);
+            if (calls == 3)
+            {
+                if (replace)
+                    target = new Dictionary<string, JsonMapRecord>(StringComparer.OrdinalIgnoreCase);
+                else
+                {
+                    target.Clear();
+                    target.EnsureCapacity(100);
+                }
+            }
+            ++calls;
+        };
+        try
+        {
+            LuminPackSerializer.DeserializeJson(json, ref target);
+            Assert.Equal(18, calls);
+            Assert.Equal(15, target.Count);
+            Assert.False(target.ContainsKey("key-2"));
+            Assert.Equal(5, target[replace ? "KEY-5" : "key-5"].Number);
+        }
+        finally { JsonMapRecord.OnCreate = null; }
+    }
+
+    /// <summary>Only completed pairs survive a thrown callback, including a prior duplicate overwrite.</summary>
+    [Fact]
+    public void FreshObjectMapKeepsTheCompletedPrefixOnFailure()
+    {
+        var source = Enumerable.Range(0, 16).ToDictionary(i => "item-" + i, i => new JsonMapRecord { Number = i });
+        string json = LuminPackSerializer.SerializeJson(source).Replace("item-3", "item-1");
+        Dictionary<string, JsonMapRecord> target = null!;
+        var failure = new InvalidOperationException("Stop at the ninth value.");
+        int calls = 0;
+        JsonMapRecord.OnCreate = () =>
+        {
+            if (++calls == 9)
+                throw failure;
+        };
+        try
+        {
+            var error = Record.Exception(() => LuminPackSerializer.DeserializeJson<Dictionary<string, JsonMapRecord>, TestStrictUtf8Length>(
+                Encoding.UTF8.GetBytes(json), ref target));
+            Assert.Same(failure, error);
+            Assert.Equal(7, target.Count);
+            Assert.Equal(3, target["item-1"].Number);
+            Assert.False(target.ContainsKey("item-8"));
+            Assert.Equal(7, target["item-7"].Number);
+        }
+        finally { JsonMapRecord.OnCreate = null; }
+    }
+
     /// <summary>In-place replacement must preserve equal string references and the original dictionary.</summary>
     /// <param name="ordinal">Whether to supply the ordinal framework comparer.</param>
     [Theory]
@@ -177,5 +248,16 @@ public sealed class JsonStringMapRefillTest
         Assert.Equal(int.MinValue, BitConverter.SingleToInt32Bits(singles["s"]));
         Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(doubles["d"]));
     }
+}
+
+/// <summary>Observes the map at the ordinary JSON construction boundary.</summary>
+[LuminPackable]
+public sealed class JsonMapRecord
+{
+    public int Number;
+    public static Action? OnCreate;
+
+    /// <summary>Allows a test to mutate the live dictionary while an item is being constructed.</summary>
+    public JsonMapRecord() => OnCreate?.Invoke();
 }
 #endif

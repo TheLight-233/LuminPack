@@ -501,9 +501,13 @@ internal static class FormatterCapabilities
                 FormatterConcurrentTraits.HasStringMapReader(compilation, named.OriginalDefinition))
                 result.Add("FreshStringMap");
             if (modern && !unity && named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } record &&
-                TypeModelFactory.IsPackable(record) && !TypeModelFactory.TracksReferences(record) &&
-                FormatterConcurrentTraits.HasPayloadMapReader(compilation, named.OriginalDefinition))
-                result.Add("FreshPayloadMap");
+                TypeModelFactory.IsPackable(record) && !TypeModelFactory.TracksReferences(record))
+            {
+                if (FormatterConcurrentTraits.HasPayloadMapReader(compilation, named.OriginalDefinition))
+                    result.Add("FreshPayloadMap");
+                if (FormatterConcurrentTraits.HasPayloadMapReader(compilation, named.OriginalDefinition, json: true))
+                    result.Add("FreshJsonPayloadMap");
+            }
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
         {

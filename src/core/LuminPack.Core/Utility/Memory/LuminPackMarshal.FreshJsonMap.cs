@@ -42,6 +42,59 @@ public static partial class LuminPackMarshal
         return true;
     }
 
+    /// <summary>Reads an object dictionary in property order, publishing each completed value through the indexer.</summary>
+    /// <typeparam name="TValue">The ordinary generated object type.</typeparam>
+    /// <typeparam name="TReader">The stateless generated value reader.</typeparam>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The reader on the opening delimiter.</param>
+    /// <param name="value">The caller's destination, visible to value callbacks.</param>
+    /// <returns>True on completion, or false before allocating or consuming input.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryReadFreshJsonPayloadMap<TValue, TReader, TOptions>(scoped ref LuminPackJsonReader reader,
+        scoped ref Dictionary<string, TValue> value)
+        where TReader : struct, ILuminPackJsonReader<TValue> where TOptions : struct, ILuminPackOptions
+    {
+        if (value is not null || !CanPopulateDictionaryEntries<string, TValue>() || UsesLegacyHashTableFreeEntryEncoding)
+            return false;
+        int capacity = reader.GetObjectRecordCapacityHint<TOptions>();
+        if (capacity == 0)
+            return false;
+
+        var map = new Dictionary<string, TValue>(capacity);
+        value = map;
+        var view = new DictionaryView<string, TValue>(map);
+        var buckets = view._buckets;
+        var comparer = view._comparer;
+        var weak = Volatile.Read(ref _lastStringIndex);
+        var index = weak is not null && weak.TryGetTarget(out var candidate) && candidate.Buckets.Length == buckets.Length &&
+            ReferenceEquals(candidate.Comparer, comparer) ? candidate : null;
+        int count = 0;
+        int misses = 0;
+        while (true)
+        {
+            string? seed = index is not null && count < index.Keys.Length ? index.Keys[count].Key : null;
+            if (!ReadJsonMapKey<TOptions>(ref reader, seed, out var key, requireValueHead: false))
+                break;
+            TValue item = default!;
+            default(TReader).Read<TOptions>(ref reader, ref item);
+            // A callback can resize, clear or replace the published map. Never carry an entry
+            // reference or a bucket link across it, even when the private name matched exactly.
+            value[key] = item;
+            ++count;
+            if (index is not null)
+            {
+                misses = ReferenceEquals(key, seed) ? 0 : misses + 1;
+                if (misses == 4 || !ReferenceEquals(value, map))
+                    index = null;
+            }
+        }
+        if (index is null && count is >= 8 and <= 4096 && ReferenceEquals(value, map) &&
+            view._count == count && view._freeCount == 0 && ReferenceEquals(buckets, view._buckets) &&
+            ReferenceEquals(comparer, view._comparer))
+            RememberStringMapIndex(view, count, published: true, allowPartialSample: true);
+        return true;
+    }
+
     /// <summary>Checks each complete key and decodes its value without looking up a previous value.</summary>
     /// <typeparam name="TValue">The admitted string or primitive type.</typeparam>
     /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>

@@ -135,6 +135,31 @@ namespace LuminPack.Core
                 return hint >= 4 ? Math.Min(4096, hint) : 0;
             }
         }
+
+        /// <summary>Estimates the number of records in a root object whose values are themselves objects.</summary>
+        /// <typeparam name="TOptions">The built-in document profile.</typeparam>
+        /// <returns>A bounded initial capacity, or zero to retain the original allocation.</returns>
+        internal readonly int GetObjectRecordCapacityHint<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            if (CurrentTokenType != JsonTokenType.ObjectStart || Depth != 1 ||
+                (!CanStageCollection<TOptions>(includeTokens: true) && !IsBuiltInStrictJson<TOptions>()) ||
+                !HasArrayCapacityInput<TOptions>(128))
+                return 0;
+
+            int width = default(TOptions).JsonByteCount(1);
+            var tail = Buffer.Slice(Position);
+            if (width == sizeof(char) && (tail.Length & 1) != 0)
+                return 0;
+            // Ignore the outer closing brace when the complete root fits. Nested records, null values
+            // and quoted braces can distort this estimate. Each property still goes through its reader.
+            var prefix = tail.Slice(0, Math.Min(131072 * width, tail.Length));
+            int count = width == 1 ? prefix.Count((byte)'}') : MemoryMarshal.Cast<byte, char>(prefix).Count('}');
+            if (prefix.Length == tail.Length)
+                --count;
+            else
+                count *= Math.Min(4, 1 + (tail.Length - 1) / prefix.Length);
+            return count < 4 ? 0 : Math.Min(4096, count);
+        }
 #endif
 
         /// <summary>Gets a sizing hint for an array of flat scalar or string key/value pairs.</summary>

@@ -86,6 +86,9 @@ internal sealed partial class PairedDictionaryContext
     /// <summary>Whether the fresh object dictionary can use the generated element reader in Core.</summary>
     internal bool FreshPayloadMap { get; }
 
+    /// <summary>Whether the fresh JSON object dictionary may stream values with the generated reader.</summary>
+    internal bool FreshJsonPayloadMap { get; }
+
     /// <summary>The value that can run in a dense traversal without invoking user code.</summary>
     internal PayloadRenderModel? DenseCompoundValue =>
         FormatterElementEmitter.ReservableCollectionElement(_set, _contract?.Arguments[1] ?? _set.FindFormatter(Value));
@@ -150,9 +153,10 @@ internal sealed partial class PairedDictionaryContext
         Value = value;
         Memory = memory;
         Pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
-        FreshPayloadMap = allowFreshPayloadMap && Key == "string" && OrdinaryObjectValue &&
-            (_contract?.Supports("FreshPayloadMap") == true || _contract?.Supports("ReadPreparedFrozenPayload") == true) &&
-            _contract.Arguments[0].Definition == FormatterRegistry.String;
+        bool payloadMap = allowFreshPayloadMap && Key == "string" && OrdinaryObjectValue &&
+            _contract?.Arguments[0].Definition == FormatterRegistry.String;
+        FreshPayloadMap = payloadMap && (_contract?.Supports("FreshPayloadMap") == true || _contract?.Supports("ReadPreparedFrozenPayload") == true);
+        FreshJsonPayloadMap = payloadMap && _contract?.Supports("FreshJsonPayloadMap") == true;
     }
 
     /// <summary>Writes one entry member to the isolated operation state.</summary>
@@ -1331,6 +1335,23 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Blank();
                     break;
                 case FormatterSection.Roots:
+                    if (context.FreshJsonPayloadMap)
+                    {
+                        w.Line("private readonly struct JsonMapValueReader : global::LuminPack.Code.ILuminPackJsonReader<" + value + ">");
+                        w.Open();
+                        w.Line(inline);
+                        w.Line("public void Read<TLuminProfile>(scoped ref " + jsonReader + " reader, scoped ref " + value + " item)");
+                        w.Line(generic + options);
+                        w.Indented(() => w.Line("=> ReadJsonItem<TLuminProfile>(ref reader, ref item);"));
+                        // Keep the call under a static JSON operation so publication selects the JSON state reader.
+                        w.Line(inline);
+                        w.Line("private static void ReadJsonItem<TLuminProfile>(scoped ref " + jsonReader + " reader, scoped ref " + value + " item)");
+                        w.Line(generic + options);
+                        w.Open();
+                        w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref item);");
+                        w.Close();
+                        w.Close();
+                    }
                     w.Line(preserve);
                     if (spec.OutlineJson)
                         w.Line(w.MethodImpl("NoInlining"));
@@ -1393,6 +1414,12 @@ internal static class PairedDictionaryOwnerTemplate
                         SortedDictionaryOwnerFile.ReadFreshJson(context, keyOwner, valueOwner, jsonReader);
                     if (context.Supports("JsonImmutableMap"))
                         ImmutableDictionaryJsonRead.Emit(context, keyOwner, valueOwner, jsonReader);
+                    if (context.FreshJsonPayloadMap)
+                    {
+                        w.Line("if (value is null && global::LuminPack.Code.LuminPackMarshal.TryReadFreshJsonPayloadMap<" + value +
+                            ", JsonMapValueReader, TLuminProfile>(ref reader, ref value))");
+                        w.Indented(() => w.Line("return;"));
+                    }
                     if (spec.JsonBefore != null)
                         spec.JsonBefore(context);
                     else if (context.Supports("PriorityJsonCapacity"))
