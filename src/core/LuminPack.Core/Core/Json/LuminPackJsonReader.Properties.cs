@@ -181,11 +181,11 @@ public ref partial struct LuminPackJsonReader
         return SelectPropertyValue<TOptions>(Position + end * sizeof(char));
     }
 
-    /// <summary>Consumes two adjacent literal strings in a fresh dictionary with a single cursor update.</summary>
+    /// <summary>Consumes two adjacent literal strings with a single cursor update.</summary>
     /// <typeparam name="TOptions">The admitted JSON profile.</typeparam>
     /// <param name="seed">The possible key at this position.</param>
     /// <param name="key">The decoded key on success.</param>
-    /// <param name="value">The decoded value on success.</param>
+    /// <param name="value">The prior value to retain on a match and the decoded value on success.</param>
     /// <returns>False without moving the reader when either string needs the regular decoder.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryReadLiteralPropertyPair<TOptions>(string? seed, out string key, ref string value)
@@ -204,7 +204,9 @@ public ref partial struct LuminPackJsonReader
             return false;
 
         key = seed is not null && name.SequenceEqual(seed.AsSpan()) ? seed : new string(name);
-        value = new string(MemoryMarshal.CreateReadOnlySpan(ref start, size));
+        var payload = MemoryMarshal.CreateReadOnlySpan(ref start, size);
+        if (value is null || !payload.SequenceEqual(value.AsSpan()))
+            value = new string(payload);
         Advance((end + size + 2) * sizeof(char));
         if (IsBuiltInStrictJson<TOptions>())
             GrammarState = JsonStateAfterValue;

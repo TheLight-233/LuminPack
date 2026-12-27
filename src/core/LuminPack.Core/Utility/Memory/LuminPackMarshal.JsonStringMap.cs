@@ -47,6 +47,47 @@ public static partial class LuminPackMarshal
         typeof(TValue) == typeof(ushort) || typeof(TValue) == typeof(byte) || typeof(TValue) == typeof(sbyte) ||
         typeof(TValue) == typeof(char) || typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double));
 
+    /// <summary>Reads the next dictionary name and selects its value, keeping an equal candidate string.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The operation cursor inside the object.</param>
+    /// <param name="seed">The prior key at this ordinal, if any.</param>
+    /// <param name="selected">Whether the first property token has already been selected.</param>
+    /// <param name="key">The decoded key when a value is selected.</param>
+    /// <returns>False after the end of the object, or true with the value token selected.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool ReadJsonDictionaryKey<TOptions>(scoped ref LuminPackJsonReader reader, string? seed,
+        bool selected, out string key) where TOptions : struct, ILuminPackOptions
+    {
+        if (!selected)
+            return ReadJsonMapKey<TOptions>(ref reader, seed, out key);
+        key = seed!;
+        return ReadJsonMapTokens<TOptions>(ref reader, ref key, selected: true);
+    }
+
+    /// <summary>Decodes a complete string property when the value candidate is independent of the decoded key.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The operation cursor inside the object.</param>
+    /// <param name="seed">The prior name or null.</param>
+    /// <param name="selected">Whether the first property token is already current.</param>
+    /// <param name="prior">The previous value at this ordinal or null.</param>
+    /// <param name="key">The decoded name on success.</param>
+    /// <param name="value">The decoded string on success, including null values.</param>
+    /// <returns>False after the end of the object, or true after one complete property.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool ReadJsonTextProperty<TOptions>(scoped ref LuminPackJsonReader reader, string? seed, bool selected,
+        string? prior, out string key, out string value) where TOptions : struct, ILuminPackOptions
+    {
+        value = prior!;
+        if (!selected && reader.TryReadLiteralPropertyPair<TOptions>(seed, out key, ref value))
+            return true;
+        if (!ReadJsonDictionaryKey<TOptions>(ref reader, seed, selected, out key))
+            return false;
+        value = ReadJsonMapValue<string, TOptions>(ref reader, value);
+        return true;
+    }
+
     /// <summary>Decodes an object property with the candidate key from the same ordinal position.</summary>
     /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
     /// <param name="reader">The reader before the next name or object end.</param>
@@ -68,12 +109,13 @@ public static partial class LuminPackMarshal
     /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
     /// <param name="reader">The original cursor before the unmatched property.</param>
     /// <param name="key">The prior name and decoded key.</param>
+    /// <param name="selected">Whether the first property token is already current.</param>
     /// <returns>Whether a property value token was selected.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool ReadJsonMapTokens<TOptions>(scoped ref LuminPackJsonReader reader, ref string key)
+    private static bool ReadJsonMapTokens<TOptions>(scoped ref LuminPackJsonReader reader, ref string key, bool selected = false)
         where TOptions : struct, ILuminPackOptions
     {
-        if (!reader.Read<TOptions>())
+        if (!selected && !reader.Read<TOptions>())
             LuminPackExceptionHelper.ThrowFormatException("Expected the end of the JSON dictionary object.");
         if (reader.CurrentTokenType == Token.ObjectEnd)
             return false;

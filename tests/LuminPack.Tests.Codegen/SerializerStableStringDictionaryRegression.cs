@@ -28,6 +28,10 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryRefillJsonStringMap")));
         var noCapacity = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
+        var noSeededName = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "ReadJsonDictionaryKey")));
+        var noTextPair = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "ReadJsonTextProperty")));
         var noProperty = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
         var noIntegerCommit = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -48,7 +52,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -73,6 +77,8 @@ internal static class SerializerStableStringDictionaryRegression
                 generated.Contains(".TryReadPreparedJsonStringMap<string, TLuminProfile>(ref reader, staged, true)", StringComparison.Ordinal) != (input != noJsonBuilder) ||
                 generated.Contains(".TryRefillJsonStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (expected && input != noJsonRefill) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
+                generated.Contains(".ReadJsonDictionaryKey<TLuminProfile>(", StringComparison.Ordinal) != (input != noSeededName) ||
+                generated.Contains(".ReadJsonTextProperty<TLuminProfile>(", StringComparison.Ordinal) != (input != noTextPair) ||
                 generated.Contains(".TryCommitStableIntegerKeys(value, entries, count)", StringComparison.Ordinal) != (input != noIntegerCommit) ||
                 generated.Contains(".TryReadIntegerPropertyName<TLuminProfile, int>", StringComparison.Ordinal) != (input != noIntegerName) ||
                 generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
@@ -362,6 +368,9 @@ internal static class SerializerStableStringDictionaryRegression
                 LuminPackSerializer.DeserializeJson("{\"-2147483648\":4,\"1\":5}", ref integerMap);
                 if (!object.ReferenceEquals(oldMap, integerMap) || integerMap[int.MinValue] != 4 || integerMap[1] != 5)
                     throw new System.Exception("A JSON integer refill changed the destination or lost a staged value.");
+                var textPairs = LuminPackSerializer.DeserializeJson<FrozenDictionary<string, string>>("{\"x\":\"a\",\"b\":\"b\\n\",\"c\":null}");
+                if (textPairs.Count != 3 || textPairs["b"] != "b\n" || textPairs["c"] != null)
+                    throw new System.Exception("The JSON property loop lost a string, escape or null.");
                 var pairs = new Dictionary<string, string> { [""] = null, ["caf\u00e9"] = "value", ["\u03bb"] = "\u6771\u4eac" };
                 var plainPairs = LuminPackSerializer.Serialize(pairs);
                 var fresh = LuminPackSerializer.Deserialize<Dictionary<string, string>>(plainPairs);

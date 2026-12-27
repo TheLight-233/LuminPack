@@ -243,12 +243,21 @@ internal static class FormatterCapabilities
             named.TypeArguments.All(type => type.SpecialType == SpecialType.System_String ||
                 type.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(type)))
             result.Add("ReadOnlyJsonStrings");
-        if (modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+        bool propertyMap = modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
             "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
             "System.Collections.Generic.SortedDictionary" or "System.Collections.Generic.SortedList" or
             "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableSortedDictionary" or
             "System.Collections.Immutable.IImmutableDictionary" or "System.Collections.Frozen.FrozenDictionary" or
-            "System.Collections.Concurrent.ConcurrentDictionary" && IsJsonInteger(named.TypeArguments[0]))
+            "System.Collections.Concurrent.ConcurrentDictionary";
+        if (propertyMap && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        {
+            if (FormatterConcurrentTraits.HasJsonDictionaryProperty(compilation, pair: false))
+                result.Add("JsonDictionaryKey");
+            if (named.TypeArguments[1].SpecialType == SpecialType.System_String &&
+                FormatterConcurrentTraits.HasJsonDictionaryProperty(compilation, pair: true))
+                result.Add("JsonTextProperty");
+        }
+        if (propertyMap && IsJsonInteger(named.TypeArguments[0]))
         {
             if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation))
                 result.Add("JsonIntegerProperties");

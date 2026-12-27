@@ -1378,6 +1378,7 @@ internal static class PairedDictionaryOwnerTemplate
                             context.Supports("ConcurrentTraversal") ? (dictionary, context.Source) : null,
                             boundedSnapshot: spec.BoundedJsonSnapshot,
                             integerNames: context.Supports("JsonIntegerProperties"),
+                            sharedKey: context.Supports("JsonDictionaryKey"),
                             properties: propertyKeys,
                             stagedConcurrent: context.Supports("StagedStringPublication"),
                             matchScalars: context.UsesRawOrStringEntries && context.Supports("ConcurrentDictionaryKeyRefill"),
@@ -1403,6 +1404,7 @@ internal static class PairedDictionaryOwnerTemplate
                             DictionaryJsonReuseEmitter.TryRefillStringMap(w, value);
                         DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
                             integerNames: context.Supports("JsonIntegerProperties"),
+                            sharedKey: context.Supports("JsonDictionaryKey"),
                             properties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
                             stableIntegers: context.UsesRawOrStringEntries && key == GenericFormatterReuse.Real(key) &&
                                 context.Supports("JsonStableIntegerKeys"),
@@ -1460,7 +1462,11 @@ internal static class PairedDictionaryOwnerTemplate
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
                             ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match,
                             compact: !ordered && context.Supports("JsonCompactProperties"), keyType: key,
-                            integerNames: context.Supports("JsonIntegerProperties"));
+                            integerNames: context.Supports("JsonIntegerProperties"),
+                            sharedKey: context.Supports("JsonDictionaryKey"),
+                            priorText: value == "string" && context.UsesRawOrStringEntries && context.Supports("JsonTextProperty")
+                                ? ordered ? FrozenOrderEmitter.Seed("Values") : "null"
+                                : null);
                         if (prepared)
                             w.Close();
                         w.Close();

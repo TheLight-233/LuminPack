@@ -33,13 +33,37 @@ internal static class DictionaryJsonPropertyReader
     /// <param name="matchScalar">Whether a concurrent key lookup supplies both the key and scalar seed.</param>
     /// <param name="keyType">The declared dictionary key or its shared placeholder.</param>
     /// <param name="integerNames">Whether canonical literal integers can be decoded directly.</param>
+    /// <param name="sharedKey">Whether the property loop can use the checked runtime reader.</param>
+    /// <param name="priorText">An independent old string value expression for a complete text property read.</param>
     /// <param name="compact">Whether a fresh key can be decoded together with the value head.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string valueType, string jsonReader,
         string store, string? seedKey = null, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null,
-        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false, string keyType = "string", bool integerNames = false)
+        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false, string keyType = "string", bool integerNames = false,
+        bool sharedKey = false, string? priorText = null)
     {
         const string exception = "global::LuminPack.Code.LuminPackExceptionHelper";
         string tokens = jsonReader + ".JsonTokenType.";
+        if (!compact && keyType == "string" && !matchScalar && (sharedKey || priorText != null))
+        {
+            if (firstPropertySelected)
+                w.Line("bool propertySelected = true;");
+            else
+                w.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
+            string args = "<TLuminProfile>(ref reader, " + (seedKey ?? "null") + ", " +
+                (firstPropertySelected ? "propertySelected" : "false");
+            const string marshal = "global::LuminPack.Code.LuminPackMarshal.";
+            if (priorText == null)
+                w.Line("while (" + marshal + "ReadJsonDictionaryKey" + args + ", out string key))");
+            else
+                w.Line("while (" + marshal + "ReadJsonTextProperty" + args + ", " + priorText +
+                    ", out string key, out string itemValue))");
+            w.Open();
+            if (firstPropertySelected)
+                w.Line("propertySelected = false;");
+            ReadAndStore(readValue: priorText == null);
+            w.Close();
+            return;
+        }
         if (compact)
         {
             w.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
@@ -91,15 +115,23 @@ internal static class DictionaryJsonPropertyReader
         w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected a value for the JSON dictionary property.\");"));
         if (compact)
             w.Close();
-        w.Line(valueType + " itemValue = default!;");
-        if (seedValue != null)
-            w.Line(seedValue);
-        w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
-        beforeStore?.Invoke(w);
-        w.Line(store);
+        ReadAndStore(readValue: true);
         if (!compact)
             ReadNext(w);
         w.Close();
+
+        void ReadAndStore(bool readValue)
+        {
+            if (readValue)
+            {
+                w.Line(valueType + " itemValue = default!;");
+                if (seedValue != null)
+                    w.Line(seedValue);
+                w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
+            }
+            beforeStore?.Invoke(w);
+            w.Line(store);
+        }
     }
 
     /// <summary>Selects the next token and rejects a missing object terminator.</summary>

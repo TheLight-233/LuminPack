@@ -30,6 +30,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
     /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
     /// <param name="sortedTree">The exact sorted dictionary when a verified tree can be republished.</param>
+    /// <param name="sharedKey">Whether the property loop can read checked string keys with a seed.</param>
     /// <param name="integerNames">Whether the selected property can use the integer name reader.</param>
     /// <param name="stableIntegers">Whether the dense integer keys can be retained after complete staging.</param>
     /// <param name="stableKeys">Whether this exact mutable dictionary can retain its dense string key storage.</param>
@@ -39,7 +40,7 @@ internal static class DictionaryJsonReuseEmitter
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
         bool boundedSnapshot = false, bool properties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
         bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
-        bool stableKeys = false, bool integerNames = false, bool stableIntegers = false)
+        bool stableKeys = false, bool integerNames = false, bool stableIntegers = false, bool sharedKey = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -248,7 +249,7 @@ internal static class DictionaryJsonReuseEmitter
                     writer.Line(pool + ".Return(entries, " + clear + ");");
                     writer.Line("entries = larger;");
                     writer.Close();
-                }, firstPropertySelected: true, keyType: key, integerNames: integerNames);
+                }, firstPropertySelected: true, keyType: key, integerNames: integerNames, sharedKey: sharedKey);
             w.Close();
             w.Line("else");
             w.Open();

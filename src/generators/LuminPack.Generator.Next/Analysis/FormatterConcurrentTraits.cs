@@ -211,6 +211,33 @@ internal static class FormatterConcurrentTraits
         });
     }
 
+    /// <summary>Checks the profile, cursor and string parameters of a generated property loop.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="pair">Whether the helper must also consume the string value.</param>
+    /// <returns>Whether the exact reader call is available.</returns>
+    internal static bool HasJsonDictionaryProperty(Compilation compilation, bool pair)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || reader is null || options is null)
+            return false;
+
+        string name = pair ? "ReadJsonTextProperty" : "ReadJsonDictionaryKey";
+        return owner.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
+                ReturnType.SpecialType: SpecialType.System_Boolean } &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.Parameters.Length == (pair ? 6 : 4) && method.Parameters[0].RefKind == RefKind.Ref &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+            method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String } &&
+            method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean } &&
+            (!pair || method.Parameters[3] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String } &&
+                method.Parameters[4] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_String }) &&
+            method.Parameters[method.Parameters.Length - 1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_String });
+    }
+
     /// <summary>Checks the optional JSON reader of a dense dictionary with intrinsic values.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="dictionary">The framework dictionary definition.</param>

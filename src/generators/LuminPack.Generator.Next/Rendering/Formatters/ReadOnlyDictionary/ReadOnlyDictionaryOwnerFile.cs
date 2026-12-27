@@ -74,9 +74,11 @@ internal static class ReadOnlyDictionaryOwnerFile
         const string add = "result.Add(key!, itemValue);";
         if (c.Key == "string")
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
-                seedKey: "slots.MoveNext() ? slots.Current.Key : default!",
+                seedKey: "result.Count < previous.Count && slots.MoveNext() ? slots.Current.Key : default!",
                 seedValue: c.Value == "string" ? "if (result.Count < previous.Count) itemValue = slots.Current.Value;" : null,
-                beforeStore: output => output.Line("if (result.Count == 0 && global::System.Object.ReferenceEquals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);"));
+                beforeStore: output => output.Line("if (result.Count == 0 && global::System.Object.ReferenceEquals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);"),
+                sharedKey: c.Supports("JsonDictionaryKey"),
+                priorText: c.Value == "string" && c.Supports("JsonTextProperty") ? "result.Count < previous.Count ? slots.Current.Value : null" : null);
         else
         {
             const string seed = "if (slots.MoveNext()) itemValue = slots.Current.Value;";

@@ -58,7 +58,8 @@ internal static class ImmutableDictionaryJsonRead
         if (properties)
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, "count++;",
                 seedKey: "count < seeded ? pairs[count].Key : default!", seedValue: seedValue, beforeStore: Store, firstPropertySelected: true, keyType: c.Key,
-                integerNames: c.Supports("JsonIntegerProperties"));
+                integerNames: c.Supports("JsonIntegerProperties"), sharedKey: c.Supports("JsonDictionaryKey"),
+                priorText: c.Value == "string" && c.Supports("JsonTextProperty") ? "same && count < seeded ? pairs[count].Value : null" : null);
         else
             DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, "count++;", seedValue, Store);
         w.Line("same &= count == seeded" + (properties ? "" : " && reader.CurrentTokenType == " + token + "ArrayEnd") + ";");
