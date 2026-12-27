@@ -257,7 +257,12 @@ internal static class FormatterCapabilities
             {
                 result.Add("JsonStableKeys");
                 if (flat)
+                {
                     result.Add("JsonPositionalPairs");
+                    if (value.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
+                        FormatterConcurrentTraits.HasJsonStringMapReader(compilation, mutableMap))
+                        result.Add("JsonStringMapRefill");
+                }
             }
         }
         if (definition == "System.Collections.Generic.PriorityQueue" && FormatterOrderedCollectionTraits.HasPriorityTraversal(compilation, named))

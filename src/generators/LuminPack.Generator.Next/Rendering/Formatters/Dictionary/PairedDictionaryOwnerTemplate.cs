@@ -1377,6 +1377,8 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
                         w.Line("static void ReadExistingDictionary(ref " + jsonReader + " reader, " + concrete + " value)");
                         w.Open();
+                        if (key == "string" && context.UsesRawOrStringEntries && context.Supports("JsonStringMapRefill"))
+                            DictionaryJsonReuseEmitter.TryRefillStringMap(w, value);
                         DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
                             properties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
                             orderedPairs: context.UsesRawOrStringEntries && context.Supports("JsonPositionalPairs"));

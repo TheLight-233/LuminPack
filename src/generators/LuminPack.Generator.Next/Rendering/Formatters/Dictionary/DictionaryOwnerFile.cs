@@ -1237,6 +1237,8 @@ internal static class DictionaryOwnerFile
                     w.Blank();
                     w.Line("if (value is not null && value.GetType() != typeof(" + dictionary + "))");
                     w.Indented(() => w.Line("value = null;"));
+                    if (key == "string" && contractModel?.Supports("JsonStringMapRefill") == true)
+                        DictionaryJsonReuseEmitter.TryRefillStringMap(w, value);
                     DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
                         properties: DictionaryJsonPropertyReader.Supports(key),
                         orderedPairs: contractModel?.Supports("JsonPositionalPairs") == true,

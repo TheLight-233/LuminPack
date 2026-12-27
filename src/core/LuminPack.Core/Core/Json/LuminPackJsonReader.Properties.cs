@@ -16,7 +16,18 @@ public ref partial struct LuminPackJsonReader
     /// <returns>False to resume ordinary tokenization at the original cursor.</returns>
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryReadCompactProperty<TOptions>(out string key) where TOptions : struct, ILuminPackOptions
+    public bool TryReadCompactProperty<TOptions>(out string key) where TOptions : struct, ILuminPackOptions =>
+        TryReadSeededProperty<TOptions>(null, out key, requireValueHead: false);
+
+    /// <summary>Checks an entire property name before retaining a key at the same position.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="seed">The prior key, or null for a fresh name.</param>
+    /// <param name="key">The validated property name when the value head was selected.</param>
+    /// <param name="requireValueHead">Whether a missing value must be diagnosed by the original colon reader.</param>
+    /// <returns>Whether the property and value head were consumed.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadSeededProperty<TOptions>(string? seed, out string key, bool requireValueHead = true)
+        where TOptions : struct, ILuminPackOptions
     {
         key = null!;
         if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
@@ -24,7 +35,7 @@ public ref partial struct LuminPackJsonReader
             Depth <= 0 || !IsCurrentContainerObject())
             return false;
         if (default(TOptions).JsonByteCount(1) == sizeof(char))
-            return TryReadCompactUtf16Property<TOptions>(out key);
+            return TryReadCompactUtf16Property<TOptions>(seed, out key);
 
         // Follow the key-to-colon transition of yyjson's read_root_minify.
         // A miss must leave the separator for the normal grammar reader.
@@ -59,9 +70,10 @@ public ref partial struct LuminPackJsonReader
         int end = index + size + 3;
         if (Buffer[end] == ' ')
             end++;
-        if (!IsBuiltInStrictJson<TOptions>() && (end >= Buffer.Length || !IsCompactValueHead((char)Buffer[end])))
+        if ((requireValueHead || !IsBuiltInStrictJson<TOptions>()) && (end >= Buffer.Length || !IsCompactValueHead((char)Buffer[end])))
             return false;
-        key = WidenAscii(ref MemoryMarshal.GetReference(source), size);
+        key = seed is not null && size == seed.Length && System.Text.Ascii.Equals(source.Slice(0, size), seed.AsSpan())
+            ? seed : WidenAscii(ref MemoryMarshal.GetReference(source), size);
         CompleteValue();
         if (IsBuiltInStrictJson<TOptions>())
             GrammarState = JsonStateValue;
@@ -85,10 +97,11 @@ public ref partial struct LuminPackJsonReader
 
     /// <summary>Checks a complete UTF-16 property head without consuming a partial separator or a name escape.</summary>
     /// <typeparam name="TOptions">The admitted UTF-16 profile.</typeparam>
+    /// <param name="seed">A possible exact name match.</param>
     /// <param name="key">The literal name on success.</param>
     /// <returns>Whether the value head has been selected.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryReadCompactUtf16Property<TOptions>(out string key) where TOptions : struct, ILuminPackOptions
+    private bool TryReadCompactUtf16Property<TOptions>(string? seed, out string key) where TOptions : struct, ILuminPackOptions
     {
         key = null!;
         bool first = CurrentTokenType == JsonTokenType.ObjectStart;
@@ -126,7 +139,8 @@ public ref partial struct LuminPackJsonReader
         if (!IsCompactValueHead(Unsafe.Add(ref start, end)))
             return false;
 
-        key = new string(MemoryMarshal.CreateReadOnlySpan(ref name, length));
+        var text = MemoryMarshal.CreateReadOnlySpan(ref name, length);
+        key = seed is not null && text.SequenceEqual(seed.AsSpan()) ? seed : new string(text);
         CompleteValue();
         if (IsBuiltInStrictJson<TOptions>())
             GrammarState = JsonStateValue;

@@ -4,6 +4,16 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Preserves JSON key and value reuse until all replacement entries have been decoded.</summary>
 internal static class DictionaryJsonReuseEmitter
 {
+    /// <summary>Offers a dense string-keyed object before the general snapshot and replay path.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="value">The selected intrinsic value type.</param>
+    internal static void TryRefillStringMap(CodeWriter w, string value)
+    {
+        w.Line("if (value is not null && global::LuminPack.Code.LuminPackMarshal.TryRefillJsonStringMap<" + value +
+            ", TLuminProfile>(ref reader, value))");
+        w.Indented(() => w.Line("return;"));
+    }
+
     /// <summary>Emits the existing-destination branch before the family's fresh JSON read.</summary>
     /// <param name = "w">The generated source writer.</param>
     /// <param name = "key">The key used by this operation.</param>
