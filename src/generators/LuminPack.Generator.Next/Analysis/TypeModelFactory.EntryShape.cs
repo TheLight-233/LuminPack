@@ -296,7 +296,8 @@ internal static partial class TypeModelFactory
                     return new EntryShape(EntryKind.BitArray);
                 if (name == "global::System.Numerics.BigInteger")
                     return FormatterBuiltinCapabilities.CanWriteBinaryBigInteger(_compilation, type)
-                        ? new EntryShape(EntryKind.BigInteger)
+                        ? new EntryShape(FormatterBuiltinCapabilities.CanWriteShortBigInteger(_compilation, type)
+                            ? EntryKind.BigIntegerWithInt128 : EntryKind.BigInteger)
                         : EntryShape.Pooled;
                 if (!fixedRecord && type is INamedTypeSymbol compound)
                 {

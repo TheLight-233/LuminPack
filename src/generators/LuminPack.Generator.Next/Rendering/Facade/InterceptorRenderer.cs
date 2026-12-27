@@ -668,7 +668,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return RawSpanWrite(shape);
         if (FixedRoot(shape) is { } fixedRoot)
         {
-            if (shape.Kind is not (EntryKind.RawArray or EntryKind.RawRectangle or EntryKind.BigInteger or EntryKind.BitArray))
+            if (shape.Kind is not (EntryKind.RawArray or EntryKind.RawRectangle or EntryKind.BigInteger or EntryKind.BigIntegerWithInt128 or EntryKind.BitArray))
                 return fixedRoot.Prepare + "                var buffer = new byte[length];\n" +
                     "                ref byte destination = ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer);\n" +
                     fixedRoot.Store + "                return buffer;\n";
@@ -788,6 +788,16 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                     "                int bitCount = bits?.Length ?? -1;\n" +
                     "                int length = sizeof(int) + ((bitCount < 0 ? 0 : (int)(((uint)bitCount + 31) >> 5)) * sizeof(int));\n",
                     "                global::LuminPack.Code.LuminPackCollectionAccess.WriteReservedBitArray(ref destination, bits, bitCount);\n");
+            case EntryKind.BigIntegerWithInt128:
+            {
+                using var body = new CodeWriter(0);
+                BigIntegerOwnerFile.WritePayload(body,
+                    "global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, sizeof(int)), byteCount)");
+                return ("                " + BigIntegerOwnerFile.SignedByteCount + "\n" +
+                    "                int length = checked(sizeof(int) + byteCount);\n",
+                    "                LuminPackWriter.Write(ref destination, byteCount);\n" +
+                    Indent(body.Text.Replace("\r\n", "\n"), "                "));
+            }
             case EntryKind.BigInteger:
                 return ("                int byteCount = value.GetByteCount();\n" +
                     "                int length = checked(sizeof(int) + byteCount);\n",

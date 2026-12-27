@@ -15,6 +15,25 @@ internal static class BigIntegerOwnerFile
         SpecialOwnerFile.Render(set, operations, "BigInteger", "global::System.Numerics.BigInteger", false, BinaryWrite,
             (w, c) => BinaryRead(w, c, set), (w, c) => JsonWrite(w, c, set), (w, c) => JsonRead(w, c, set));
 
+    /// <summary>The signed wire needs one sign bit beyond the minimal two's-complement bit length.</summary>
+    internal const string SignedByteCount = "int byteCount = checked((int)(value.GetBitLength() >> 3) + 1);";
+
+    /// <summary>Writes a short signed value through a local word, copying only the measured prefix.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="payload">An exact, reserved span after the byte count.</param>
+    internal static void WritePayload(CodeWriter w, string payload)
+    {
+        w.Line("var payload = " + payload + ";");
+        w.Line("if (global::System.IntPtr.Size == 8 && byteCount <= 16)");
+        w.Open();
+        w.Line("global::System.Int128 storage = default;");
+        w.Line("var digits = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref storage, 1));");
+        w.Line("global::System.Buffers.Binary.BinaryPrimitives.WriteInt128LittleEndian(digits, (global::System.Int128)value);");
+        w.Line("global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(payload), ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(digits), (uint)byteCount);");
+        w.Close();
+        w.Line("else value.TryWriteBytes(payload, out _);");
+    }
+
     /// <summary>Handles binary write for <c>BigIntegerOwnerFile</c>.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="context">The context in scope for the operation.</param>
@@ -22,10 +41,14 @@ internal static class BigIntegerOwnerFile
     {
         if (context.Supports("CanWriteBinaryBigInteger"))
         {
-            w.Line("int byteCount = value.GetByteCount();");
+            bool shortValues = context.Supports("CanWriteShortBigInteger");
+            w.Line(shortValues ? SignedByteCount : "int byteCount = value.GetByteCount();");
             w.Line("var record = writer.Reserve(writer.Position, checked(sizeof(int) + byteCount));");
             w.Line("global::LuminPack.Core.LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(record), byteCount);");
-            w.Line("value.TryWriteBytes(record.Slice(sizeof(int)), out _);");
+            if (shortValues)
+                WritePayload(w, "record.Slice(sizeof(int))");
+            else
+                w.Line("value.TryWriteBytes(record.Slice(sizeof(int)), out _);");
             w.Line("writer.Advance(sizeof(int) + byteCount);");
             w.Line("writer.CheckBuffer();");
         }

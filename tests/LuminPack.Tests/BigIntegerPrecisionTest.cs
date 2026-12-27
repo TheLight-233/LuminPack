@@ -320,7 +320,17 @@ public class BigIntegerPrecisionTest
     public void RetainedSignedRecordsMatchTheirAllocatingWire()
     {
         using var output = new LuminBufferWriter(true);
-        foreach (var value in new[] { BigInteger.Zero, 127, 128, -129, -(BigInteger.One << 270000) })
+        // Include both neighbours of every signed-width transition through Int128.
+        for (int length = 1; length <= 17; length++)
+        {
+            BigInteger sign = BigInteger.One << (8 * length - 1);
+            foreach (var value in new[] { sign - 1, sign, sign + 1, -sign - 1, -sign, -sign + 1 })
+                Check(value);
+        }
+        Check(BigInteger.Zero);
+        Check(-(BigInteger.One << 270000));
+
+        void Check(BigInteger value)
         {
             byte[] record = LuminPackSerializer.Serialize(value);
             Assert.Equal(value.ToByteArray(), record.AsSpan(sizeof(int)).ToArray());

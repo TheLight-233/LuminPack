@@ -222,6 +222,9 @@ internal enum EntryKind
 
     /// <summary>A counted native immutable queue or stack of raw scalars.</summary>
     RawImmutableRecord,
+
+    /// <summary>A signed integer with fixed-width conversion for payloads up to sixteen bytes.</summary>
+    BigIntegerWithInt128,
 }
 
 /// <summary>The write and read forms of a closed binary entry.</summary>

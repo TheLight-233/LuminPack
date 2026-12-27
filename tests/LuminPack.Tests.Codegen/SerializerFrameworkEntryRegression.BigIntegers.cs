@@ -110,13 +110,17 @@ internal static partial class SerializerFrameworkEntryRegression
             FrameworkRuntimeMetadata.WithoutMethods(original.Display!, "BigInteger.TryWriteBytes"),
             filePath: "NumericsWithoutBigIntegerSpan.dll");
         var fallback = baseCompilation.ReplaceReference(original, withoutSpan);
+        var withoutBitLength = MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(original.Display!, "BigInteger.GetBitLength"),
+            filePath: "NumericsWithoutBigIntegerBitLength.dll");
+        var spanOnly = baseCompilation.ReplaceReference(original, withoutBitLength);
         string core = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var portable = baseCompilation.ReplaceReference(references.Single(reference => reference.Display == core),
             MetadataReference.CreateFromFile(Path.GetFullPath("src/core/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll")));
         GeneratorDriver Fresh() => CSharpGeneratorDriver.Create(
             [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
         var driver = Fresh();
-        foreach (var compilation in new[] { baseCompilation, fallback, portable, baseCompilation })
+        foreach (var compilation in new[] { baseCompilation, spanOnly, fallback, portable, baseCompilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
             bool span = !ReferenceEquals(compilation, fallback);
@@ -126,6 +130,10 @@ internal static partial class SerializerFrameworkEntryRegression
             Require(files.Any(text => text.Contains("value.TryWriteBytes(", StringComparison.Ordinal)) == span &&
                 files.Any(text => text.Contains("var payload = value.ToByteArray();", StringComparison.Ordinal)) == !span,
                 "BigInteger binary writing ignored the actual framework reference.");
+            bool word = span && !ReferenceEquals(compilation, spanOnly);
+            Require(files.Any(text => text.Contains("value.GetBitLength()", StringComparison.Ordinal)) == word &&
+                files.Any(text => text.Contains("WriteInt128LittleEndian(", StringComparison.Ordinal)) == word,
+                "The short BigInteger writer ignored the referenced bit-count API.");
             Require(files.Any(text => text.Contains("var payload = reader.Buffer.Slice(reader.Position, length);", StringComparison.Ordinal)) ==
                 ReferenceEquals(compilation, portable), "BigInteger binary reading ignored the referenced reader cursor.");
             using var pe = new MemoryStream();
