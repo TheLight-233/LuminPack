@@ -16,8 +16,7 @@ internal static class ReadOnlyDictionaryOwnerFile
     /// <returns>The complete dictionary formatter specification.</returns>
     private static PairedDictionarySpec CreateSpec(System.Action<PairedDictionaryContext> read) =>
         new PairedDictionarySpec(Write, read, "staged.Add(key!, itemValue);",
-        c => c.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">(" +
-            (c.Supports("JsonObjectCapacity") ? "reader.GetObjectCapacityHint<TLuminProfile>(64)" : "") + ");"),
+        DictionaryJsonPropertyReader.BeginBacking,
         c => c.W.Line("value = new " + c.Dictionary + "(staged);"), readsHeader: true);
 
     /// <summary>Passes an exact verified backing to its concrete writer for standard string records.</summary>

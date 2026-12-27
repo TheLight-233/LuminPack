@@ -22,7 +22,7 @@ public static partial class LuminPackMarshal
     public static bool TryReadPreparedJsonStringMap<TValue, TOptions>(scoped ref LuminPackJsonReader reader,
         Dictionary<string, TValue> map, bool rejectDuplicates) where TOptions : struct, ILuminPackOptions
     {
-        if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.ObjectStart || !CanReadJsonStringMap<TValue, TOptions>() ||
+        if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.ObjectStart || !CanReadJsonScalarMap<TValue, TOptions>() ||
             map is null || map.GetType() != typeof(Dictionary<string, TValue>) ||
             !TryGetDenseDictionaryView(map, out var view) || view._count != 0 || view._freeCount != 0 ||
             view._buckets is not { Length: >= 8 and <= 8192 } || view._entries is null || view._comparer is null ||

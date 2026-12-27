@@ -195,6 +195,97 @@ public sealed class JsonIntegerMapRefillTest
         Assert.Equal(64, calls);
     }
 
+    /// <summary>An invalid next value must expose exactly the completed prefix even to exception filters.</summary>
+    [Fact]
+    public void FreshIntegerPrefixIsVisibleBeforeUnwinding()
+    {
+        if (!LuminPackMarshal.CanPopulateDictionaryEntries<int, int>() || !LuminPackMarshal.CanScanSparseDictionary())
+            return;
+        ReadOnlySpan<byte> input = """{"1":10,"2":20,"3":30,"4":40,"5":50,"6":2147483648}"""u8;
+        var reader = new LuminPack.Core.LuminPackJsonReader(ref input, null!);
+        reader.TryConsumeObjectStart<StrictUtf8>();
+        var map = new Dictionary<int, int>(8);
+        var witness = map.GetEnumerator();
+        bool observed = false;
+        try
+        {
+            LuminPackMarshal.ReadJsonIntegerPrefix<StrictUtf8, int, int>(ref reader, map, false);
+        }
+        catch (FormatException) when (map.Count == 5 && map.TryGetValue(5, out int value) && value == 50)
+        {
+            observed = true;
+        }
+        Assert.True(observed);
+        Assert.Equal(new[] { 10, 20, 30, 40, 50 }, map.Values.ToArray());
+        Assert.Throws<InvalidOperationException>(() => witness.MoveNext());
+        Assert.True(map.TryAdd(6, 60));
+    }
+
+    /// <summary>Checks public replay after an escape, after a duplicate and after filling the presized storage.</summary>
+    [Fact]
+    public void FreshIntegerPrefixRestoresTheOwnerDuplicatePolicy()
+    {
+        const string repeated = """{"1":10,"2":20,"3":30,"4":40,"5":50,"2":7,"6":60,"7":70,"8":80}""";
+        var map = LuminPackSerializer.DeserializeJson<Dictionary<int, int>>(repeated);
+        Assert.Equal(Enumerable.Range(1, 8), map.Keys);
+        Assert.Equal(7, map[2]);
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson<IDictionary<int, int>>(repeated));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson<IReadOnlyDictionary<int, int>>(repeated));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson<System.Collections.ObjectModel.ReadOnlyDictionary<int, int>>(repeated));
+        const string escaped = """{"1":"a","2":null,"3":"three","4":"d","5":"e","6":"f","7":"g","\u0038":"h","9":"i"}""";
+        var text = LuminPackSerializer.DeserializeJson<IReadOnlyDictionary<int, string>>(escaped);
+        Assert.Null(text[2]);
+        Assert.Equal("h", text[8]);
+        Assert.Equal("i", text[9]);
+        const string suffix = """{"1":"a","2":"b","3":"c","4":"d","5":"}","6":"e","7":"f","8":"g","9":"h","10":"i"}""";
+        var filled = LuminPackSerializer.DeserializeJson<Dictionary<int, string>>(suffix);
+        Assert.Equal(10, filled.Count);
+        Assert.Equal("}", filled[5]);
+        Assert.Equal("i", filled[10]);
+    }
+
+    /// <summary>An explicit prefix probe cannot overwrite the input through either dictionary backing array.</summary>
+    [Fact]
+    public void FreshIntegerPrefixRejectsOverlappingStorage()
+    {
+        var target = new Dictionary<int, int>(16);
+        if (!LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+            return;
+        Check(MemoryMarshal.AsBytes(view._entries.AsSpan()), target);
+        Check(MemoryMarshal.AsBytes(view._buckets.AsSpan()), target);
+        target.Add(9, 900);
+        Assert.Equal(900, target[9]);
+
+        static void Check(Span<byte> storage, Dictionary<int, int> destination)
+        {
+            ReadOnlySpan<byte> json = """{"1":1,"2":2,"3":3,"4":4}"""u8;
+            json.CopyTo(storage.Slice(1));
+            ReadOnlySpan<byte> input = storage.Slice(1, json.Length);
+            var reader = new LuminPack.Core.LuminPackJsonReader(ref input, null!);
+            reader.TryConsumeObjectStart<StrictUtf8>();
+            var before = (reader.Position, reader.CurrentTokenType, reader.GrammarState);
+            LuminPackMarshal.ReadJsonIntegerPrefix<StrictUtf8, int, int>(ref reader, destination, false);
+            Assert.Equal(before, (reader.Position, reader.CurrentTokenType, reader.GrammarState));
+            Assert.True(input.SequenceEqual(json));
+            Assert.Empty(destination);
+            storage.Clear();
+        }
+    }
+
+    /// <summary>Checks short integer map sizing without allowing lookahead to advance or validate the reader.</summary>
+    [Fact]
+    public void ShortIntegerMapsCanReserveFourOrMorePairs()
+    {
+        ReadOnlySpan<byte> input = """{"1":1,"2":2,"3":3,"4":4}"""u8;
+        var reader = new LuminPack.Core.LuminPackJsonReader(ref input, null!);
+        reader.TryConsumeObjectStart<StrictUtf8>();
+        int before = reader.Position;
+        Assert.Equal(0, reader.GetObjectCapacityHint<StrictUtf8>(64));
+        Assert.Equal(0, reader.GetObjectCapacityHint<StrictUtf8>(0));
+        Assert.Equal(4, reader.GetObjectCapacityHint<StrictUtf8>(23));
+        Assert.Equal(before, reader.Position);
+    }
+
     /// <summary>Completes the read before overwriting a value that supplies the source bytes.</summary>
     [Fact]
     public void AliasedJsonCompletesBeforePublication()

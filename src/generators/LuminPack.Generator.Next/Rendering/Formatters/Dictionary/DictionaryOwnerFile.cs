@@ -1258,9 +1258,20 @@ internal static class DictionaryOwnerFile
                         stableKeys: key == "string" && contractModel?.Supports("JsonStableKeys") == true,
                         compactScalarLease: GenericIdentity.IsRaw(GenericFormatterReuse.Real(key)) &&
                             GenericIdentity.IsRaw(GenericFormatterReuse.Real(value)));
+                    bool integerPrefix = contractModel?.Supports("JsonIntegerPrefix") == true;
+                    if (integerPrefix)
+                        w.Line("int propertyCapacity = 0;");
                     w.Line("if (value is null)");
-                    w.Indented(() => w.Line("value = new " + dictionary + "(" +
-                        (contractModel?.Supports("JsonObjectCapacity") == true ? "reader.GetObjectCapacityHint<TLuminProfile>(64)" : "") + ");"));
+                    if (integerPrefix)
+                    {
+                        w.Open();
+                        w.Line("propertyCapacity = reader.GetObjectCapacityHint<TLuminProfile>(23);");
+                        w.Line("value = new " + dictionary + "(propertyCapacity);");
+                        w.Close();
+                    }
+                    else
+                        w.Indented(() => w.Line("value = new " + dictionary + "(" +
+                            (contractModel?.Supports("JsonObjectCapacity") == true ? "reader.GetObjectCapacityHint<TLuminProfile>(64)" : "") + ");"));
                     w.Line("else");
                     w.Indented(() => w.Line("value.Clear();"));
                     w.Blank();
@@ -1276,6 +1287,7 @@ internal static class DictionaryOwnerFile
                         }
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, "value[key] = itemValue;",
                             compact: contractModel?.Supports("JsonCompactProperties") == true, keyType: key,
+                            integerPrefix: integerPrefix ? "value, false" : null,
                             compactIntegers: contractModel?.Supports("JsonCompactIntegerProperties") == true,
                             integerNames: contractModel?.Supports("JsonIntegerProperties") == true);
                         w.Line("return;");

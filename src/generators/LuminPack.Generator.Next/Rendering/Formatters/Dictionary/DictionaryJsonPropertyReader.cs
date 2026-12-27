@@ -11,6 +11,20 @@ internal static class DictionaryJsonPropertyReader
     internal static bool Supports(string key) => GenericFormatterReuse.Real(key) is
         "string" or "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong";
 
+    /// <summary>Starts the private backing dictionary for an interface or read-only wrapper.</summary>
+    /// <param name="context">The property owner's type and optional reader operations.</param>
+    internal static void BeginBacking(PairedDictionaryContext context)
+    {
+        string capacity = context.Supports("JsonObjectCapacity") ? "reader.GetObjectCapacityHint<TLuminProfile>(64)" : "";
+        if (context.Supports("JsonIntegerPrefix"))
+        {
+            context.W.Line("int propertyCapacity = reader.GetObjectCapacityHint<TLuminProfile>(23);");
+            capacity = "propertyCapacity";
+        }
+        context.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + context.Key + ", " +
+            context.Value + ">(" + capacity + ");");
+    }
+
     /// <summary>Consumes the opening delimiter and selects the first property or the empty object's terminator.</summary>
     /// <param name="w">The generated source writer.</param>
     internal static void SelectFirst(CodeWriter w)
@@ -32,6 +46,7 @@ internal static class DictionaryJsonPropertyReader
     /// <param name="firstPropertySelected">Whether the first property token has already been selected.</param>
     /// <param name="matchScalar">Whether a concurrent key lookup supplies both the key and scalar seed.</param>
     /// <param name="keyType">The declared dictionary key or its shared placeholder.</param>
+    /// <param name="integerPrefix">Optional destination and duplicate policy for a fresh integer prefix.</param>
     /// <param name="compactIntegers">Whether a literal integer name can select the value directly.</param>
     /// <param name="integerNames">Whether canonical literal integers can be decoded directly.</param>
     /// <param name="sharedKey">Whether the property loop can use the checked runtime reader.</param>
@@ -40,7 +55,7 @@ internal static class DictionaryJsonPropertyReader
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string valueType, string jsonReader,
         string store, string? seedKey = null, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null,
         bool firstPropertySelected = false, bool matchScalar = false, bool compact = false, string keyType = "string", bool integerNames = false,
-        bool sharedKey = false, string? priorText = null, bool compactIntegers = false)
+        bool sharedKey = false, string? priorText = null, bool compactIntegers = false, string? integerPrefix = null)
     {
         const string exception = "global::LuminPack.Code.LuminPackExceptionHelper";
         string tokens = jsonReader + ".JsonTokenType.";
@@ -72,6 +87,12 @@ internal static class DictionaryJsonPropertyReader
                 w.Line("bool propertySelected = true;");
             else
                 w.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
+            if (integerPrefix != null)
+            {
+                w.Line("if (propertyCapacity > 0)");
+                w.Indented(() => w.Line("global::LuminPack.Code.LuminPackMarshal.ReadJsonIntegerPrefix<TLuminProfile, " +
+                    keyType + ", " + valueType + ">(ref reader, " + integerPrefix + ");"));
+            }
             w.Line("while (true)");
             w.Open();
             if (compactIntegers)

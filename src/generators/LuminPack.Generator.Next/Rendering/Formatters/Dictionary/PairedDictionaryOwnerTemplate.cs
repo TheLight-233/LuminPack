@@ -1536,6 +1536,7 @@ internal static class PairedDictionaryOwnerTemplate
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
                             ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match,
                             compact: !ordered && context.Supports("JsonCompactProperties"), keyType: key,
+                            integerPrefix: context.Supports("JsonIntegerPrefix") ? "staged, true" : null,
                             compactIntegers: context.Supports("JsonCompactIntegerProperties"),
                             integerNames: context.Supports("JsonIntegerProperties"),
                             sharedKey: context.Supports("JsonDictionaryKey"),

@@ -22,7 +22,7 @@ public static partial class LuminPackMarshal
     public static bool TryRefillJsonStringMap<TValue, TOptions>(scoped ref LuminPackJsonReader reader,
         Dictionary<string, TValue> map) where TOptions : struct, ILuminPackOptions
     {
-        if (reader.CurrentTokenType != Token.ObjectStart || !CanReadJsonStringMap<TValue, TOptions>() ||
+        if (reader.CurrentTokenType != Token.ObjectStart || !CanReadJsonScalarMap<TValue, TOptions>() ||
             map is null || map.GetType() != typeof(Dictionary<string, TValue>) ||
             !TryGetDenseDictionaryView(map, out var view) || view._count <= 0 || view._freeCount != 0 ||
             view._entries is not { } entries || entries.Length < view._count || view._buckets is not { Length: > 0 } ||
@@ -39,7 +39,7 @@ public static partial class LuminPackMarshal
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <returns>Whether the reader can use the existing token and scalar operations directly.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool CanReadJsonStringMap<TValue, TOptions>() where TOptions : struct, ILuminPackOptions =>
+    private static bool CanReadJsonScalarMap<TValue, TOptions>() where TOptions : struct, ILuminPackOptions =>
         !UsesLegacyHashTableFreeEntryEncoding &&
         (LuminPackJsonReader.CanStageCollection<TOptions>(includeTokens: true) || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
         (typeof(TValue) == typeof(string) || typeof(TValue) == typeof(int) || typeof(TValue) == typeof(long) ||
@@ -137,7 +137,7 @@ public static partial class LuminPackMarshal
     private static TValue ReadJsonMapValue<TValue, TOptions>(scoped ref LuminPackJsonReader reader, TValue prior)
         where TOptions : struct, ILuminPackOptions
     {
-        // String is the only reference admitted by CanReadJsonStringMap.
+        // String is the only reference admitted by CanReadJsonScalarMap.
         if (!RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
             return reader.Read<TValue, TOptions>();
         if (reader.CurrentTokenType == Token.Null)

@@ -93,6 +93,7 @@ namespace LuminPack.Core
         /// <param name="minimum">The minimum remaining input units before estimating.</param>
         /// <returns>A bounded capacity hint. Quoted punctuation can change the estimate and never affects parsing.</returns>
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly int GetObjectCapacityHint<TOptions>(int minimum)
             where TOptions : struct, ILuminPackOptions
         {
@@ -101,6 +102,19 @@ namespace LuminPack.Core
                 !HasArrayCapacityInput<TOptions>(minimum))
                 return 0;
             var tail = Buffer.Slice(Position);
+            // A compact integer object can fit four pairs in 23 units before the closing brace.
+            // For a short tail, skip counting if even the first eight units contain no separator.
+            if (minimum == 0)
+                minimum = 64;
+            if (minimum < 64 && tail.Length < 64 * default(TOptions).JsonByteCount(1))
+            {
+                if (tail.Length < 24 * default(TOptions).JsonByteCount(1))
+                    return 0;
+                if (default(TOptions).JsonByteCount(1) == 1 ?
+                    !tail.Slice(0, 8).Contains((byte)',') : !MemoryMarshal.Cast<byte, char>(tail.Slice(0, 16)).Contains(','))
+                    return 0;
+            }
+
             // The first closing brace is only a lookahead bound. All keys and values still go through their readers.
             if (default(TOptions).JsonByteCount(1) == 1)
                 return Estimate(tail, (byte)'}', (byte)':', (byte)'"', minimum);
@@ -108,6 +122,7 @@ namespace LuminPack.Core
                 return 0;
             return Estimate(MemoryMarshal.Cast<byte, char>(tail), '}', ':', '"', minimum);
 
+            [MethodImpl(MethodImplOptions.NoInlining)]
             static int Estimate<T>(ReadOnlySpan<T> text, T end, T colon, T quote, int minimumLength) where T : IEquatable<T>
             {
                 const int probeLimit = 131072;
@@ -116,7 +131,7 @@ namespace LuminPack.Core
                 bool partial = length < 0 && text.Length > prefix.Length;
                 if (partial)
                     length = prefix.Length;
-                if (length < Math.Max(64, minimumLength))
+                if (length < Math.Max(23, minimumLength))
                     return 0;
                 var content = text.Slice(0, length);
                 int count = content.Count(colon);

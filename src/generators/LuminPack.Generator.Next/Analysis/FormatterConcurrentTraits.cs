@@ -266,6 +266,31 @@ internal static class FormatterConcurrentTraits
                     dictionary.Construct(key, method.TypeParameters[0])));
     }
 
+    /// <summary>Requires the exact mutable dictionary and explicit duplicate policy for an integer property prefix.</summary>
+    /// <param name="compilation">The consumer compilation and its Core references.</param>
+    /// <returns>Whether the fresh integer prefix reader is available with the required constraints.</returns>
+    internal static bool HasJsonIntegerPrefix(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var dictionary = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            reader != null && profile != null && dictionary != null &&
+            owner.GetMembers("ReadJsonIntegerPrefix").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, ReturnsVoid: true,
+                    Arity: 3, Parameters.Length: 3 } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], profile) &&
+                method.TypeParameters[1] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.Length: 0 } &&
+                method.TypeParameters[2] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
+                    HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
+                    dictionary.Construct(method.TypeParameters[1], method.TypeParameters[2])) &&
+                method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean });
+    }
+
     /// <summary>Checks for a profile-aware concurrent writer accepting string keys and native values.</summary>
     /// <param name="compilation">The consumer's runtime references.</param>
     /// <param name="dictionary">The closed concurrent dictionary type.</param>

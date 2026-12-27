@@ -285,6 +285,10 @@ internal static class FormatterCapabilities
                 if ((mutable || definition is "System.Collections.ObjectModel.ReadOnlyDictionary" or "System.Collections.Generic.SortedList") &&
                     FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
                     result.Add("JsonObjectCapacity");
+                if ((mutable || definition == "System.Collections.ObjectModel.ReadOnlyDictionary") &&
+                    result.Contains("JsonObjectCapacity") && result.Contains("JsonCompactIntegerProperties") &&
+                    FormatterConcurrentTraits.HasJsonIntegerPrefix(compilation))
+                    result.Add("JsonIntegerPrefix");
                 if (mutable && FormatterRuntimeTraits.HasStrictJsonProfile(compilation) &&
                     compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } dictionaryType &&
                     (scalar || FormatterConcurrentTraits.HasDictionaryView(compilation, dictionaryType, "TryGetDenseDictionaryView")))

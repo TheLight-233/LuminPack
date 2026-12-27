@@ -3,11 +3,77 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using LuminPack.Core;
+using LuminPack.Option;
 
 namespace LuminPack.Code;
 
 public static partial class LuminPackMarshal
 {
+    /// <summary>Reads a compact prefix into an empty, presized integer dictionary and leaves the next separator to the owner.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <typeparam name="TKey">The fixed-width integer key type.</typeparam>
+    /// <typeparam name="TValue">The selected scalar or string type.</typeparam>
+    /// <param name="reader">The reader at the opening object token.</param>
+    /// <param name="map">The private builder or newly assigned dictionary.</param>
+    /// <param name="rejectDuplicates">Whether the owner uses Add instead of the indexer.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ReadJsonIntegerPrefix<TOptions, TKey, TValue>(scoped ref LuminPackJsonReader reader,
+        Dictionary<TKey, TValue> map, bool rejectDuplicates)
+        where TOptions : struct, ILuminPackOptions where TKey : unmanaged
+    {
+        if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.ObjectStart ||
+            !IsFixedInteger<TKey>() || !CanReadJsonScalarMap<TValue, TOptions>() ||
+            map is null || map.GetType() != typeof(Dictionary<TKey, TValue>) ||
+            !ReferenceEquals(map.Comparer, EqualityComparer<TKey>.Default) ||
+            !TryGetDenseDictionaryView(map, out var view) || view._count != 0 || view._freeCount != 0 ||
+            view._entries is not { Length: >= 4 } entries || view._buckets is not { } buckets ||
+            buckets.Length != entries.Length)
+            return;
+        // Generated callers have just allocated the dictionary. Reject a manually supplied
+        // input span into either backing array before installing the first link.
+        ref byte input = ref MemoryMarshal.GetReference(reader.Buffer);
+        ref var first = ref GetNotNullArrayReference(entries);
+        long entryOffset = Unsafe.ByteOffset(ref input, ref Unsafe.As<DictionaryView<TKey, TValue>.Entry, byte>(ref first));
+        long bucketOffset = Unsafe.ByteOffset(ref input, ref Unsafe.As<int, byte>(ref GetNotNullArrayReference(buckets)));
+        if (entryOffset < reader.Buffer.Length && entryOffset > -(long)entries.Length * Unsafe.SizeOf<DictionaryView<TKey, TValue>.Entry>() ||
+            bucketOffset < reader.Buffer.Length && bucketOffset > -(long)buckets.Length * sizeof(int))
+            return;
+
+        int count = 0;
+        long policy = StableIntegerKeyVersion<TKey, TValue>.Policy;
+        uint width = (uint)buckets.Length;
+        ulong multiplier = GetFastModMultiplier(width);
+        while (count < entries.Length)
+        {
+            if (!reader.TryReadIntegerProperty<TOptions, TKey>(false, out var key))
+                return;
+            TValue value = ReadJsonMapValue<TValue, TOptions>(ref reader, default!);
+            uint hash = unchecked((uint)key.GetHashCode());
+            ref int head = ref buckets[FastMod(hash, width, multiplier)];
+            if (!UniqueIntegerKey(ref first, count, head, key))
+            {
+                if (rejectDuplicates)
+                    map.Add(key, value);
+                else
+                    map[key] = value;
+                return;
+            }
+            ref var entry = ref Unsafe.Add(ref first, count);
+            entry.Key = key;
+            entry.Value = value;
+            entry.Next = head - 1;
+            entry.HashCode = hash;
+            // Publish every complete pair before parsing the next value. An exception filter
+            // can inspect the dictionary before any surrounding finally block runs.
+            head = ++count;
+            view._count = count;
+            view._version = unchecked(view._version + (int)policy);
+        }
+    }
+
     /// <summary>Links staged JSON pairs in an empty integer dictionary without assuming a packed pair layout.</summary>
     /// <typeparam name="TKey">The fixed-width integer key.</typeparam>
     /// <typeparam name="TValue">The declared value type.</typeparam>
