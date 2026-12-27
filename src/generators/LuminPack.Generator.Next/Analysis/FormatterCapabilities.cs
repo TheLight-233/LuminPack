@@ -353,13 +353,10 @@ internal static class FormatterCapabilities
                 bool chain = concrete is "ImmutableStack" or "ImmutableQueue";
                 if (FormatterRuntimeTraits.HasMatchingJsonStrings(compilation, chain))
                     result.Add(chain ? "MatchJsonStack" : "MatchJsonSpan");
-                if (!chain)
-                {
-                    var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(named.TypeArguments[0]);
-                    if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span) &&
-                        FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing: true))
-                        result.Add("ReadJsonTextSuffix");
-                }
+                var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(named.TypeArguments[0]);
+                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span) &&
+                    (chain || FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing: true)))
+                    result.Add("ReadJsonTextSuffix");
                 if (concrete == "ImmutableQueue" && FormatterImmutableTraits.HasTextQueueFactory(compilation))
                     result.Add("ImmutableTextQueueConstruction");
             }

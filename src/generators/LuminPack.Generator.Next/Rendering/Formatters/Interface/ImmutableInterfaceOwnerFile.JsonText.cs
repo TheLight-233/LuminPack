@@ -51,7 +51,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         var w = c.W;
         bool list = family == "ImmutableList";
         bool literal = c.Supports("ReadJsonStringLiteral");
-        bool runs = list && literal && c.Supports("ReadJsonTextSuffix");
+        string? batch = !literal || !c.Supports("ReadJsonTextSuffix") ? null :
+            list ? "!same && count < capacity" : "remaining is null && count < capacity";
         w.Line("while (true)");
         w.Open();
         if (list && c.Supports("MatchJsonSpan"))
@@ -65,14 +66,14 @@ internal static partial class ImmutableInterfaceOwnerFile
             w.Indented(() => w.Line("count += reader.ReadMatchingStackRun<TLuminProfile>(ref remaining);"));
         }
         if (literal)
-            JsonStringRunReader.SelectLiteral(w, reader, runs ? "!same && count < capacity" : null);
+            JsonStringRunReader.SelectLiteral(w, reader, batch);
         else
         {
             w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd) break;");
             w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd) continue;");
         }
-        if (runs)
-            ReadJsonListSuffix(w);
+        if (batch != null)
+            ReadJsonSuffix(w, batch, list);
         if (list)
             w.Line("string? prior = count < seeded ? items![count] : same && count < candidate!.Count ? candidate[count] : null;");
         else
@@ -116,23 +117,29 @@ internal static partial class ImmutableInterfaceOwnerFile
         }
     }
 
-    /// <summary>Decodes consecutive slots after a list no longer qualifies for a single persistent edit.</summary>
+    /// <summary>Decodes a changed sequence after a single edit or chain reuse is no longer possible.</summary>
     /// <param name="w">The source writer inside the selected token loop.</param>
-    private static void ReadJsonListSuffix(CodeWriter w)
+    /// <param name="batch">The condition for a bounded run in the current staging lease.</param>
+    /// <param name="list">Whether the lease may still have initialized list slots.</param>
+    private static void ReadJsonSuffix(CodeWriter w, string batch, bool list)
     {
-        w.Line("if (!same && count < capacity)");
+        w.Line("if (" + batch + ")");
         w.Open();
         w.Line("int taken;");
-        w.Line("if (count < seeded)");
-        w.Indented(() => w.Line("taken = reader.ReadExistingStringRun<TLuminProfile>(new global::System.Span<string>(items!, count, seeded - count));"));
-        w.Line("else");
-        w.Open();
+        if (list)
+        {
+            w.Line("if (count < seeded)");
+            w.Indented(() => w.Line("taken = reader.ReadExistingStringRun<TLuminProfile>(new global::System.Span<string>(items!, count, seeded - count));"));
+            w.Line("else");
+            w.Open();
+        }
         // A strict decoder may throw after filling part of the run. Clear every exposed slot on failure.
-        w.Line("int saved = seeded;");
-        w.Line("seeded = capacity;");
-        w.Line("taken = reader.ReadFreshStringRun<TLuminProfile>(new global::System.Span<string>(items!, count, capacity - count));");
-        w.Line("seeded = saved;");
-        w.Close();
+        w.Line("int saved = count;");
+        w.Line("count = capacity;");
+        w.Line("taken = reader.ReadFreshStringRun<TLuminProfile>(new global::System.Span<string>(items!, saved, capacity - saved));");
+        w.Line("count = saved;");
+        if (list)
+            w.Close();
         w.Line("if (taken != 0) { count += taken; continue; }");
         w.Close();
     }

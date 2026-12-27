@@ -9,6 +9,7 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using LuminPack.Internal;
 using LuminPack.Option;
+using LuminPack.Utility;
 
 namespace LuminPack.Core;
 
@@ -43,6 +44,8 @@ public ref partial struct LuminPackJsonReader
     {
         if (CanUseUtf16Runs<TOptions>())
             return ReadUtf16Run<TOptions>(items, append, -1);
+        if (!IsBuiltInStrictJson<TOptions>() && CanUseUtf8Runs<TOptions>())
+            return ReadUtf8Run<TOptions>(items, append, -1);
         if (!UseUtf8StringScan || !BitConverter.IsLittleEndian || !IsBuiltInStrictJson<TOptions>() ||
             default(TOptions).JsonByteCount(1) != 1 || CurrentTokenType != JsonTokenType.String ||
             GrammarState != JsonStateAfterValue || Depth <= 0 || IsCurrentContainerObject() || (append == null && items.IsEmpty))
@@ -122,9 +125,18 @@ public ref partial struct LuminPackJsonReader
             else
                 append.Add(value);
             count++;
-            if ((append == null && count == items.Length) || remaining - consumed < 18 ||
-                Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, consumed)) != 0x222c)
+            if ((append == null && count == items.Length) || remaining - consumed < 18)
                 break;
+            ushort next = Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, consumed));
+            if (next != 0x222C)
+            {
+                if (next != 0x6E2C)
+                    break;
+                ConsumeUtf8Nulls(ref input, (int)remaining, ref consumed, items, append, -1, ref count);
+                if ((append == null && count == items.Length) || remaining - consumed < 18 ||
+                    Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, consumed)) != 0x222C)
+                    break;
+            }
             // Probe two more boundaries occasionally. The repeated width only
             // predicts where to check, including after an escaped or UTF-8 value.
             if ((count & 7) == 1 && (uint)(length - 1) <= 31 && remaining - consumed >= 2 * length + 8 &&
@@ -291,7 +303,8 @@ public ref partial struct LuminPackJsonReader
     [EditorBrowsable(EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int ReadExistingStringRun<TOptions>(scoped Span<string> items) where TOptions : struct, ILuminPackOptions =>
-        CanUseUtf16Runs<TOptions>() ? ReadUtf16Run<TOptions>(items, null, 0) : 0;
+        CanUseUtf16Runs<TOptions>() ? ReadUtf16Run<TOptions>(items, null, 0) :
+        CanUseUtf8Runs<TOptions>() ? ReadUtf8Run<TOptions>(items, null, 0) : 0;
 
     /// <summary>Replaces a list prefix with the same indexer updates as individual reads.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
@@ -300,9 +313,14 @@ public ref partial struct LuminPackJsonReader
     /// <returns>The number replaced, or zero with the selected token unchanged.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int ReadExistingStringRun<TOptions>(List<string> items, int index) where TOptions : struct, ILuminPackOptions =>
-        CanUseUtf16Runs<TOptions>() && CurrentTokenType == JsonTokenType.String && items != null && (uint)index < (uint)items.Count ?
-            ReadUtf16Run<TOptions>(CollectionsMarshal.AsSpan(items).Slice(index), items, index) : 0;
+    public int ReadExistingStringRun<TOptions>(List<string> items, int index) where TOptions : struct, ILuminPackOptions
+    {
+        if (CurrentTokenType != JsonTokenType.String || items is null || (uint)index >= (uint)items.Count)
+            return 0;
+        if (CanUseUtf16Runs<TOptions>())
+            return ReadUtf16Run<TOptions>(CollectionsMarshal.AsSpan(items).Slice(index), items, index);
+        return CanUseUtf8Runs<TOptions>() ? ReadUtf8Run<TOptions>(CollectionsMarshal.AsSpan(items).Slice(index), items, index) : 0;
+    }
 
     /// <summary>Consumes one compact array literal before the destination performs its normal insertion.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
@@ -341,9 +359,7 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool CanSelectArrayLiteral<TOptions>(bool includeUtf8 = false) where TOptions : struct, ILuminPackOptions
     {
-        if (!CanUseUtf16Runs<TOptions>() && !(includeUtf8 && UseUtf8StringScan && BitConverter.IsLittleEndian &&
-            (CanStageCollection<TOptions>(includeTokens: true) || IsBuiltInStrictJson<TOptions>()) &&
-            default(TOptions).JsonByteCount(1) == 1))
+        if (!CanUseUtf16Runs<TOptions>() && !(includeUtf8 && CanUseUtf8Runs<TOptions>()))
             return false;
         if (CurrentTokenType is not (JsonTokenType.ArrayStart or JsonTokenType.None) || Depth <= 0 || IsCurrentContainerObject())
             return false;
@@ -436,6 +452,124 @@ public ref partial struct LuminPackJsonReader
         if (count != 0)
             CompleteValue();
         return count;
+    }
+
+    /// <summary>Restricts UTF-8 runs to the built-in codecs with bounded literal scans.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <returns>Whether the reader may select an adjacent UTF-8 literal directly.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool CanUseUtf8Runs<TOptions>() where TOptions : struct, ILuminPackOptions =>
+        UseUtf8StringScan && BitConverter.IsLittleEndian &&
+        (CanStageCollection<TOptions>(includeTokens: true) || IsBuiltInStrictJson<TOptions>()) &&
+        default(TOptions).JsonByteCount(1) == 1;
+
+    /// <summary>Reads initialized UTF-8 slots or a fresh trusted prefix in array order.</summary>
+    /// <typeparam name="TOptions">The admitted UTF-8 profile.</typeparam>
+    /// <param name="items">The bounded slots, empty when appending to a list.</param>
+    /// <param name="list">The list to update or append to, or null for array slots.</param>
+    /// <param name="index">The first reusable index, or minus one for fresh storage.</param>
+    /// <returns>The completed prefix length. An unresolved token remains available for its reader.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private int ReadUtf8Run<TOptions>(scoped Span<string> items, List<string>? list, int index)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (CurrentTokenType != JsonTokenType.String || (IsBuiltInStrictJson<TOptions>() && GrammarState != JsonStateAfterValue) ||
+            Depth <= 0 || IsCurrentContainerObject() || (list is null && items.IsEmpty))
+            return 0;
+        long remaining = Remaining;
+        if (remaining < 2 || remaining > Buffer.Length || Current != '"')
+            return 0;
+
+        int available = (int)remaining;
+        ref byte first = ref Current;
+        int limit = list is not null && index < 0 ? int.MaxValue : items.Length;
+        int offset = 1, consumed = 0, count = 0;
+        while (true)
+        {
+            ref byte text = ref Unsafe.Add(ref first, offset);
+            var input = MemoryMarshal.CreateReadOnlySpan(ref text, available - offset);
+            int length = FindUtf8StringSpecial(input, out bool ascii);
+            if (length < 0)
+                break;
+            string? previous = index < 0 ? null : items[count];
+            string value;
+            if (input[length] == '"')
+            {
+                var literal = input.Slice(0, length);
+                // Matching validates canonical UTF-8. Other non-ASCII strict input uses the policy's
+                // validator before publication, leaving an invalid token for the ordinary exception path.
+                if (previous is not null && StringSerializer.MatchesUtf8(literal, previous))
+                    value = previous;
+                else if (ascii)
+                    value = WidenAscii(ref text, length);
+                else
+                {
+                    if (IsBuiltInStrictJson<TOptions>() && !StringSerializer.IsValidUtf8(literal))
+                        break;
+                    value = length <= 32 ? DecodeShortUtf8(literal) : CreateUtf8String(literal);
+                }
+                consumed = offset + length + 1;
+            }
+            else if (input[length] == '\\' && (count == 0 || list is not null))
+            {
+                // A span may be a queue lease whose owner publishes only the returned count.
+                // Return its completed prefix before attempting a potentially failing escape.
+                Advance(offset);
+                int start = Position;
+                var literal = ReadStringUtf8Escaped<TOptions>(start, start + length, true);
+                value = previous is not null && StringSerializer.MatchesUtf8(literal, previous) ? previous : CreateUtf8String(literal);
+                first = ref Current;
+                available = (int)Remaining;
+                consumed = 0;
+            }
+            else
+                break;
+
+            StoreRunSlot(items, list, index, count++, value);
+            if (count == limit || available - consumed < 3 || (list is null && consumed == 0))
+                break;
+            ushort next = Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref first, consumed));
+            if (next != 0x222C)
+            {
+                if (next != 0x6E2C)
+                    break;
+                ConsumeUtf8Nulls(ref first, available, ref consumed, items, list, index, ref count);
+                if (count == limit || available - consumed < 3 ||
+                    Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref first, consumed)) != 0x222C)
+                    break;
+            }
+            offset = consumed + 2;
+        }
+        if (consumed != 0)
+            Advance(consumed);
+        if (count != 0)
+            CompleteValue();
+        return count;
+    }
+
+    /// <summary>Consumes adjacent null tokens only after checking a complete following delimiter.</summary>
+    /// <param name="first">The start of the current input window.</param>
+    /// <param name="available">The number of readable bytes.</param>
+    /// <param name="consumed">The checked prefix length in bytes.</param>
+    /// <param name="items">The bounded slots, empty when appending to a list.</param>
+    /// <param name="list">The destination list or null for array slots.</param>
+    /// <param name="index">The first reusable index, or minus one for fresh storage.</param>
+    /// <param name="count">The number of completed slot updates.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ConsumeUtf8Nulls(ref byte first, int available, ref int consumed, scoped Span<string> items,
+        List<string>? list, int index, ref int count)
+    {
+        int limit = list is not null && index < 0 ? int.MaxValue : items.Length;
+        while (count < limit && available - consumed >= 6)
+        {
+            ref byte separator = ref Unsafe.Add(ref first, consumed);
+            if (separator != ',' || Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref separator, 1)) != 0x6C6C756Eu ||
+                Unsafe.Add(ref separator, 5) is not ((byte)',' or (byte)']'))
+                break;
+            GrammarState = JsonStateAfterValue;
+            StoreRunSlot(items, list, index, count++, null!);
+            consumed += 5;
+        }
     }
 
     /// <summary>Applies one checked slot update without changing list version or growth semantics.</summary>

@@ -1,10 +1,12 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
 using LuminPack;
 using LuminPack.Core;
+using LuminPack.Option;
 using LuminPack.Utility;
 using Xunit;
 
@@ -14,6 +16,83 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonStringRunTest
 {
+    /// <summary>Checks initialized UTF-8 slots, fresh appends, repeated nulls and mixed-width content.</summary>
+    [Fact]
+    public void Utf8RefillsPreserveOnlyEqualStringsAndListOperations()
+    {
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<TestStrictUtf8Length>();
+        Check<TestStrictUtf8Token>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            string?[] expected = ["small", "next", null, null, "", "\u4e2d\u00ff\ud83d\ude00", "a\tb", "changed", new string('\u00e8', 70)];
+            var json = Encoding.UTF8.GetBytes(LuminPackSerializer.SerializeJson(expected).Replace("next", "n\\u0065xt"));
+            string?[] before = expected.Select(x => x is null ? null : new string(x.AsSpan())).ToArray();
+            before[2] = "old";
+            before[7] = null;
+            string?[] array = before.ToArray();
+            var list = before.ToList();
+            var enumerator = list.GetEnumerator();
+            var original = array;
+            LuminPackSerializer.DeserializeJson<string?[], TOptions>(json, ref array);
+            LuminPackSerializer.DeserializeJson<List<string?>, TOptions>(json, ref list);
+            Assert.Equal(expected, array);
+            Assert.Same(original, array);
+            Assert.Equal(expected, list);
+            Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+            foreach (int i in new[] { 0, 1, 5, 6, 8 })
+            {
+                Assert.Same(before[i], array[i]);
+                Assert.Same(before[i], list[i]);
+            }
+            list.RemoveRange(2, list.Count - 2);
+            LuminPackSerializer.DeserializeJson<List<string?>, TOptions>(json, ref list);
+            Assert.Equal(expected, list);
+            Assert.Same(before[1], list[1]);
+        }
+    }
+
+    /// <summary>Leaves a malformed UTF-8 token to the strict reader after publishing all completed list entries.</summary>
+    [Fact]
+    public void StrictUtf8RejectsInvalidSequencesInAnInitializedRun()
+    {
+        byte[] first = Encoding.UTF8.GetBytes("[\"first\",null,null,\"second\",\"");
+        foreach (byte[] invalid in new byte[][] { [0xFF], [0xC0, 0x80], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80] })
+        {
+            byte[] input = [.. first, .. invalid, 34, 93];
+            var prior = new string("second".AsSpan());
+            var list = new List<string?> { "old", "old", "old", prior, "\uFFFD", "tail" };
+            Assert.Throws<FormatException>(() =>
+                LuminPackSerializer.DeserializeJson<List<string?>, TestStrictUtf8Length>(input, ref list));
+            Assert.Equal(new string?[] { "first", null, null, "second", "\uFFFD", "tail" }, list);
+            Assert.Same(prior, list[3]);
+        }
+    }
+
+    /// <summary>Ensures queue publishers see every earlier slot when an unescape throws.</summary>
+    /// <param name="count">The prefix size across the staging and refill boundaries.</param>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(33)]
+    public void Utf8QueueFailuresPublishTheCompletePrefix(int count)
+    {
+        string?[] values = Enumerable.Range(0, count).Select(i => i % 6 == 2 ? null : "entry-" + i).ToArray();
+        byte[] bytes = Encoding.UTF8.GetBytes(LuminPackSerializer.SerializeJson(values)[..^1] + ",\"broken\\");
+        var queue = new Queue<string?>(Enumerable.Repeat("old", 16));
+        var concurrent = new ConcurrentQueue<string?>(queue);
+        Assert.Throws<FormatException>(() =>
+            LuminPackSerializer.DeserializeJson<Queue<string?>, LuminPackUtf8LengthOptions>(bytes, ref queue));
+        Assert.Throws<FormatException>(() =>
+            LuminPackSerializer.DeserializeJson<ConcurrentQueue<string?>, LuminPackUtf8LengthOptions>(bytes, ref concurrent));
+        Assert.Equal(values, queue);
+        Assert.Equal(values, concurrent);
+    }
+
     /// <summary>Bound every input window and stop before the separator of the next unread slot.</summary>
     [Fact]
     public void PrefixStopsAtTheFirstUnprovenToken()
