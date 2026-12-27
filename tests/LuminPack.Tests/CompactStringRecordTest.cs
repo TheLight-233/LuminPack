@@ -541,7 +541,11 @@ public sealed class CompactStringRecordTest
     [Fact]
     public void ReservedRecordsPreserveLiteralBytesAndCanaries()
     {
-        foreach (int length in Enumerable.Range(0, 34).Concat(new[] { 47, 48, 49, 62, 63, 64, 65, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257 }))
+        foreach (int length in Enumerable.Range(0, 34).Concat(new[]
+        {
+            47, 48, 49, 62, 63, 64, 65, 95, 96, 97, 127, 128, 129, 143, 144, 145, 191, 192, 193,
+            255, 256, 257, 319, 320, 321, 511, 512, 513, 1025
+        }))
         {
             char[] chars = Enumerable.Range(0, length).Select(index => (char)((index * 73 + 91) & 255)).ToArray();
             for (int changed = -1; changed < length; changed++)

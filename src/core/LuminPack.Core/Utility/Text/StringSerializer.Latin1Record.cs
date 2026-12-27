@@ -593,7 +593,29 @@ public static partial class StringSerializer
             return true;
         }
 
-        // The original 128-bit fallback retains complete bounded loads and the same scalar callers.
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && length >= 128)
+        {
+            if (source > byte.MaxValue || !TryNarrowLatin1Block64(ref source, ref destination, 0))
+                return false;
+
+            // Overlap by at most 15 characters to align the next stores. The offset remains valid
+            // after relocation because every load and store still uses a managed reference.
+            unsafe
+            {
+                i = 64 - ((nuint)Unsafe.AsPointer(ref destination) & 15);
+            }
+            nuint lastBlock = length - 64;
+            while (i <= lastBlock)
+            {
+                if (!TryNarrowLatin1Block64(ref source, ref destination, i))
+                    return false;
+                i += 64;
+            }
+            if (i == length)
+                return true;
+        }
+
+        // Use whole vectors within the original input, including the overlapping final block.
         {
             var high = Vector128.Create((ushort)0xFF00);
             nuint last = length - 16;
@@ -615,6 +637,39 @@ public static partial class StringSerializer
             }
             return true;
         }
+    }
+
+    /// <summary>Checks the high bytes of 64 complete code units together before narrowing the block.</summary>
+    /// <param name="source">The first character in the input.</param>
+    /// <param name="destination">The start of the compact payload.</param>
+    /// <param name="offset">The start of a complete 64-character block and its 64 writable bytes.</param>
+    /// <returns>Whether every code unit in the block fits in a byte.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryNarrowLatin1Block64(ref ushort source, ref byte destination, nuint offset)
+    {
+        ref ushort chars = ref Unsafe.Add(ref source, offset);
+        ref byte bytes = ref Unsafe.Add(ref destination, offset);
+        var a = Vector128.LoadUnsafe(ref chars);
+        var b = Vector128.LoadUnsafe(ref chars, 8);
+        var c = Vector128.LoadUnsafe(ref chars, 16);
+        var d = Vector128.LoadUnsafe(ref chars, 24);
+        var e = Vector128.LoadUnsafe(ref chars, 32);
+        var f = Vector128.LoadUnsafe(ref chars, 40);
+        var g = Vector128.LoadUnsafe(ref chars, 48);
+        var h = Vector128.LoadUnsafe(ref chars, 56);
+        var combined = ((a | b) | (c | d)) | ((e | f) | (g | h));
+        if (AdvSimd.Arm64.MaxAcross(combined).ToScalar() > byte.MaxValue)
+            return false;
+
+        var first = StringSerializer.NarrowValidatedLatin1(a, b);
+        var second = StringSerializer.NarrowValidatedLatin1(c, d);
+        var third = StringSerializer.NarrowValidatedLatin1(e, f);
+        var fourth = StringSerializer.NarrowValidatedLatin1(g, h);
+        first.StoreUnsafe(ref bytes);
+        second.StoreUnsafe(ref bytes, 16);
+        third.StoreUnsafe(ref bytes, 32);
+        fourth.StoreUnsafe(ref bytes, 48);
+        return true;
     }
 #endif
 

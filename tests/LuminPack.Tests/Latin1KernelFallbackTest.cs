@@ -23,7 +23,7 @@ public sealed class Latin1KernelFallbackTest
     {
         for (int length = 1; length <= 257; length++)
         {
-            for (int offset = 0; offset < 8; offset++)
+            for (int offset = 0; offset < 16; offset++)
             {
                 char[] chars = Enumerable.Repeat('\uFFFF', length + offset + 1).ToArray();
                 byte[] expected = new byte[length];
@@ -52,7 +52,7 @@ public sealed class Latin1KernelFallbackTest
     [InlineData(0xFFFF)]
     public void InvalidCodeUnitsAreRejectedAtEveryPosition(int invalid)
     {
-        for (int length = 1; length <= 65; length++)
+        foreach (int length in Enumerable.Range(1, 65).Concat(new[] { 127, 128, 129, 191, 192, 193, 255, 256, 257, 513 }))
         {
             char[] chars = Enumerable.Repeat('\u00A5', length).ToArray();
             byte[] payload = Enumerable.Repeat((byte)0xA5, length).ToArray();
