@@ -383,6 +383,44 @@ public sealed class ScalarStorageReuseTest
         Assert.Equal(new[] { 101, 19, 23, 29, 103 }, storage);
     }
 
+    /// <summary>Checks exact, truncated and overlapping raw stack windows before publishing their size.</summary>
+    [Fact]
+    public void RawStackRecordsOnlyPublishCompleteDisjointPayloads()
+    {
+        foreach (int count in new[] { 1, 2, 3, 4, 32, 33, 64, 96, 128, 129, 1024, 4096, 4097 })
+        {
+            var values = Enumerable.Range(0, count).Select(i => i * 7919 - 47).ToArray();
+            var source = new Stack<int>(values);
+            var record = LuminPackSerializer.Serialize(source);
+            Assert.Equal(source, LuminPackSerializer.Deserialize<Stack<int>>(record));
+            var target = new Stack<int>(count);
+            var slots = LuminPack.Code.LuminPackCollectionAccess.PrepareStackRefill(target, count);
+            if (slots.IsEmpty)
+                continue;
+
+            slots.Fill(-1);
+            var alias = MemoryMarshal.AsBytes(slots);
+            var overlap = new LuminPack.Core.LuminPackReader(ref alias);
+            Assert.False(LuminPack.Code.LuminPackCollectionAccess.TryReadStackStorage(ref overlap, target, count));
+            Assert.Equal(0, overlap.Position);
+            Assert.Empty(target);
+            Assert.ThrowsAny<Exception>(() => Read(target, record, count, record.Length - 1));
+            Assert.Empty(target);
+            foreach (int slot in slots)
+                Assert.Equal(-1, slot);
+
+            Assert.True(Read(target, record, count, record.Length));
+            Assert.Equal(source, target);
+        }
+
+        static bool Read(Stack<int> stack, byte[] record, int count, int length)
+        {
+            var input = record.AsSpan(sizeof(int), length - sizeof(int));
+            var reader = new LuminPack.Core.LuminPackReader(ref input);
+            return LuminPack.Code.LuminPackCollectionAccess.TryReadStackStorage(ref reader, stack, count);
+        }
+    }
+
     /// <summary>Checks short copies, aligned body tails and overlap in both directions against a snapshot copy.</summary>
     [Fact]
     public void RawSpanReadsTolerateUnalignedOverlap()

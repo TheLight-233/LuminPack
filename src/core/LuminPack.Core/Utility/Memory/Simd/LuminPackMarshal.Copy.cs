@@ -40,6 +40,13 @@ public static partial class LuminPackMarshal
             return;
         ref byte source = ref MemoryMarshal.GetReference(payload);
 #if NET8_0_OR_GREATER
+        // One unaligned word covers both ranges even when the destination overlaps the input.
+        if (AdvSimd.Arm64.IsSupported && count == sizeof(uint))
+        {
+            Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<uint>(ref source));
+            return;
+        }
+
         // Each pair covers up to 32 bytes from opposite ends. Load all pairs before the
         // first store so even a one-byte shift is safe without a displacement check.
         if (AdvSimd.Arm64.IsSupported && unchecked(count - 16u) <= 112u)
@@ -90,6 +97,17 @@ public static partial class LuminPackMarshal
             }
         }
 
+        CopyDisjointSlice(ref destination, ref source, count, destinationIsNew);
+    }
+
+    /// <summary>Copies one checked, nonempty slice after excluding overlap with its destination.</summary>
+    /// <param name="destination">The first byte of the writable range.</param>
+    /// <param name="source">The first byte of the validated input.</param>
+    /// <param name="count">The number of bytes available in both ranges.</param>
+    /// <param name="destinationIsNew">Whether the destination was allocated for this transfer.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CopyDisjointSlice(ref byte destination, ref byte source, uint count, bool destinationIsNew)
+    {
 #if NET8_0_OR_GREATER
         if (AdvSimd.Arm64.IsSupported && count > 128 && count <= 512)
         {

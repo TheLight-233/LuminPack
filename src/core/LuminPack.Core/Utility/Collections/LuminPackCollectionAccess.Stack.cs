@@ -101,7 +101,10 @@ public static partial class LuminPackCollectionAccess
             ref LuminPackMarshal.GetNotNullArrayReference(array), count));
         if (payload.Overlaps(reader.Buffer))
             return false;
-        reader.Read(ref MemoryMarshal.GetReference(payload), payload.Length);
+        ref byte source = ref reader.CurrentReference;
+        reader.Advance(payload.Length);
+        LuminPackMarshal.CopyDisjointSlice(ref MemoryMarshal.GetReference(payload), ref source,
+            (uint)payload.Length, destinationIsNew: false);
         PublishStackSize(stack, count);
         return true;
     }
