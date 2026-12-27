@@ -2,12 +2,52 @@
 
 [Chinese](compression.cn.md)
 
-`LuminPack.Utility.LuminCompressor` compresses byte spans. `[LuminPackCompress]` uses the same codec for unmanaged array members. Compression is independent of the binary and JSON serializers. Writers default to LUM3 Turbo. Readers identify LUM2 and LUM3 automatically.
+`LuminPack.Utility.LuminCompressor` compresses byte spans. `[LuminPackCompress]` uses the same codec for unmanaged array members. Compression is independent of the binary and JSON serializers. Writers default to **LUM3 Turbo**. Readers identify LUM2 and LUM3 automatically.
 
 ```csharp
+using LuminPack.Utility;
+
 byte[] compressed = LuminCompressor.Compress(input);
 byte[] restored = LuminCompressor.Decompress(compressed);
+```
 
+## Choosing a compression profile
+
+Pass a second argument to select a writer, for example `LuminCompressor.Compress(input, LuminCompression.Compact)`. All four LUM3 profiles share one decoder.
+
+**Local measurements (non-CI)** · Apple M5 Pro · ARM64 · .NET 11.0.1 Release · 12 Silesia files · `9e7ab721`
+
+| Writer | When to use it | Compress MB/s ↑ | Decompress MB/s ↑ | Size vs. input ↓ |
+| --- | --- | ---: | ---: | ---: |
+| LUM3 `Turbo` | Default for general use | 965 | 5,609 | 41.34% |
+| LUM3 `Fast` | Prioritize speed and skip block entropy coding | **1,008** | **5,800** | 45.84% |
+| LUM3 `Balanced` | Trade some speed for smaller frames | 814 | 4,332 | 38.30% |
+| LUM3 `Compact` | Prioritize size for storage or transfer | 710 | 3,048 | **34.14%** |
+| `Lum2` | Write for readers that only support LUM2 | 622 | 3,321 | 42.37% |
+
+<details>
+<summary>Measurement method and time relative to Turbo</summary>
+
+Three single-threaded processes ran five measured rounds each after warmup, shuffling writer order each round. Each file was compressed separately and checked on decode. Throughput uses the original 211,938,580 bytes divided by total time per round (decimal MB/s). Size includes frame headers. The table shows medians. All five writers and their readers allocated 0 managed bytes after warmup with reusable span buffers.
+
+Each ratio divides the profile's time by Turbo's time in the same round. Values below 1 are faster. Brackets show the 25th and 75th percentiles.
+
+| Writer | Compression time / Turbo | Decompression time / Turbo |
+| --- | ---: | ---: |
+| `Fast` | 0.946 [0.936, 0.959] | 0.964 [0.950, 0.999] |
+| `Balanced` | 1.169 [1.160, 1.174] | 1.306 [1.294, 1.323] |
+| `Compact` | 1.344 [1.333, 1.365] | 1.845 [1.837, 1.883] |
+| `Lum2` | 1.541 [1.522, 1.572] | 1.719 [1.681, 1.739] |
+
+[Per-round data (CSV)](assets/benchmarks/compression-local.csv)
+
+</details>
+
+`Turbo` uses seven-byte hashing and packed length planes for large inputs. `Fast` skips block entropy coding. `Balanced` also prefix-codes profitable command planes. `Compact` probes more positions and lowers the savings threshold.
+
+## Reusing buffers
+
+```csharp
 byte[] storage = new byte[LuminCompressor.GetMaxCompressedSize(input.Length)];
 int written = LuminCompressor.Compress(input, storage);
 int originalLength = LuminCompressor.GetDecompressedSize(storage.AsSpan(0, written));
@@ -17,7 +57,10 @@ LuminCompressor.Decompress(storage.AsSpan(0, written), output);
 
 The span overloads use caller-owned, non-overlapping input and output. Compression requires the full advertised maximum capacity, even when the result is smaller. Decompression requires the declared output capacity and returns the exact number of bytes written. The `LuminBufferWriter` overloads support using the same writer for input and output by staging the result before replacing its contents.
 
-LUM3 requires `length + 9` bytes of destination capacity, including a nine-byte header for empty input. The maximum input length is 2,147,483,638 bytes. To select a standalone writer, pass the same profile for sizing and compression.
+- LUM3 requires `length + 9` bytes of destination capacity, including a nine-byte header for empty input. The maximum input length is 2,147,483,638 bytes.
+- LUM2 has an eight-byte empty frame and a nonempty bound of `8 + length + (length >> 7) + 16`. The maximum input length is 2,130,836,464 bytes.
+
+When selecting a writer explicitly, pass the same `LuminCompression` value to `GetMaxCompressedSize` and `Compress`.
 
 ```csharp
 var profile = LuminCompression.Lum2;
@@ -26,7 +69,7 @@ int count = LuminCompressor.Compress(input, buffer, profile);
 byte[] decoded = LuminCompressor.Decompress(buffer.AsSpan(0, count));
 ```
 
-`Turbo` uses seven-byte hashing and packed length planes for large inputs. `Fast` skips block entropy coding. `Balanced` also prefix-codes profitable command planes. `Compact` probes more positions and lowers the savings threshold. These four profiles share one LUM3 decoder. `Lum2` selects a separate LUM2 writer with an eight-byte empty frame, a nonempty bound of `8 + length + (length >> 7) + 16` and an input limit of 2,130,836,464 bytes.
+## C++
 
 C++ exposes the same frames through `<luminpack/compression.h>` and `luminpack::compression`. Use `max_compressed_size(input.size())` to allocate a destination, then use the byte count returned by `compress(input, destination)` to select the written frame. `decompressed_size(frame)` gives the destination size for `decompress(frame, destination)`. Both operations use non-overlapping caller-owned spans. A malformed frame can leave a decoded prefix in the destination. Pair `max_compressed_size_lum2` with `compress_lum2` for explicit LUM2 output.
 

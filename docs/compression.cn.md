@@ -2,12 +2,52 @@
 
 [English](compression.md)
 
-`LuminPack.Utility.LuminCompressor` 用于压缩字节跨度。`[LuminPackCompress]` 对非托管数组成员使用相同的编解码器。压缩功能独立于二进制和 JSON 序列化器。 默认写入 LUM3 Turbo，读取时自动识别 LUM2 和 LUM3。
+`LuminPack.Utility.LuminCompressor` 用于压缩字节跨度。`[LuminPackCompress]` 对非托管数组成员使用相同的编解码器。压缩功能独立于二进制和 JSON 序列化器。默认写入 **LUM3 Turbo**，读取时自动识别 LUM2 和 LUM3。
 
 ```csharp
+using LuminPack.Utility;
+
 byte[] compressed = LuminCompressor.Compress(input);
 byte[] restored = LuminCompressor.Decompress(compressed);
+```
 
+## 选择压缩档位
+
+通过第二个参数指定写入方式，例如 `LuminCompressor.Compress(input, LuminCompression.Compact)`。LUM3 的四个档位共用一个解码器。
+
+**本机实测（非 CI）** · Apple M5 Pro · ARM64 · .NET 11.0.1 Release · Silesia 语料库的 12 个文件 · `9e7ab721`
+
+| 写入方式 | 适用场景 | 压缩 MB/s ↑ | 解压 MB/s ↑ | 压后占原始大小 ↓ |
+| --- | --- | ---: | ---: | ---: |
+| LUM3 `Turbo` | 通用场景，默认档位 | 965 | 5,609 | 41.34% |
+| LUM3 `Fast` | 速度优先，跳过分块熵编码 | **1,008** | **5,800** | 45.84% |
+| LUM3 `Balanced` | 适当降低速度，进一步缩小体积 | 814 | 4,332 | 38.30% |
+| LUM3 `Compact` | 存储或传输时优先减小体积 | 710 | 3,048 | **34.14%** |
+| `Lum2` | 接收端仅支持 LUM2 | 622 | 3,321 | 42.37% |
+
+<details>
+<summary>测试方法及相对 Turbo 的耗时</summary>
+
+三个单线程进程各自预热后计时五轮，每轮随机打乱写入顺序。每个文件单独压缩并解压校验。吞吐量按原始总字节数 211,938,580 除以每轮总耗时计算，采用十进制 MB/s。压后大小包含帧头。表中各项取中位数。使用可复用的 Span 缓冲区时，五种写入方式在预热后的压缩和解压托管分配均为 0 字节。
+
+耗时比为该档位耗时除以同轮 Turbo 耗时，小于 1 表示更快。方括号内为第 25 和第 75 百分位。
+
+| 写入方式 | 压缩耗时 / Turbo | 解压耗时 / Turbo |
+| --- | ---: | ---: |
+| `Fast` | 0.946 [0.936, 0.959] | 0.964 [0.950, 0.999] |
+| `Balanced` | 1.169 [1.160, 1.174] | 1.306 [1.294, 1.323] |
+| `Compact` | 1.344 [1.333, 1.365] | 1.845 [1.837, 1.883] |
+| `Lum2` | 1.541 [1.522, 1.572] | 1.719 [1.681, 1.739] |
+
+[逐轮数据（CSV）](assets/benchmarks/compression-local.csv)
+
+</details>
+
+`Turbo` 对大型输入使用七字节哈希和紧凑长度平面。`Fast` 跳过分块熵编码。`Balanced` 对有收益的命令平面使用前缀码。`Compact` 增加匹配探测次数并降低熵编码门槛。
+
+## 复用缓冲区
+
+```csharp
 byte[] storage = new byte[LuminCompressor.GetMaxCompressedSize(input.Length)];
 int written = LuminCompressor.Compress(input, storage);
 int originalLength = LuminCompressor.GetDecompressedSize(storage.AsSpan(0, written));
@@ -15,9 +55,12 @@ byte[] output = new byte[originalLength];
 LuminCompressor.Decompress(storage.AsSpan(0, written), output);
 ```
 
-跨度重载使用调用者提供且互不重叠的输入和输出。即使实际结果较小，压缩目标也必须满足完整的最大容量要求。解压目标必须容纳声明的输出长度，返回值是实际写入字节数。`LuminBufferWriter` 重载允许输入和输出为同一个 writer：先暂存结果，再替换原内容。
+使用 Span 重载时，调用者提供的输入和输出缓冲区不能重叠。即使实际结果较小，压缩目标也必须满足完整的最大容量要求。解压目标必须容纳声明的输出长度，返回值是实际写入字节数。`LuminBufferWriter` 重载允许输入和输出为同一个写入器。它先暂存结果，再替换原内容。
 
-LUM3 的最大输出长度为 `length + 9`，空输入也有九字节帧头。支持的最大输入长度为 2,147,483,638 字节。独立写入可指定配置，计算容量和写入时应使用同一个值。
+- LUM3 的最大输出长度为 `length + 9`，空输入也有 9 字节帧头。最大输入长度为 2,147,483,638 字节。
+- LUM2 的空帧为 8 字节，非空输入的容量上界为 `8 + length + (length >> 7) + 16`。最大输入长度为 2,130,836,464 字节。
+
+显式选择档位时，给 `GetMaxCompressedSize` 和 `Compress` 传入相同的 `LuminCompression` 值。
 
 ```csharp
 var profile = LuminCompression.Lum2;
@@ -26,9 +69,9 @@ int count = LuminCompressor.Compress(input, buffer, profile);
 byte[] decoded = LuminCompressor.Decompress(buffer.AsSpan(0, count));
 ```
 
-`Turbo` 对大型输入使用七字节哈希和紧凑长度平面。`Fast` 跳过分块熵编码，`Balanced` 也对有收益的命令平面使用前缀码，`Compact` 增加匹配探测次数并降低熵编码门槛。这四种配置共用 LUM3 解码器。`Lum2` 选择独立的 LUM2 写入器。它的空帧为 8 字节，非空容量上界为 `8 + length + (length >> 7) + 16`，最大输入长度为 2,130,836,464 字节。
+## C++
 
-C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同的帧格式。调用 `max_compressed_size(input.size())` 分配目标缓冲区，再按 `compress(input, destination)` 返回的字节数截取压缩帧。`decompressed_size(frame)` 给出 `decompress(frame, destination)` 所需的目标容量。输入和输出是调用方提供且互不重叠的跨度。解码损坏的帧时，目标缓冲区可能保留已解码的前缀。 显式写入 LUM2 时配套使用 `max_compressed_size_lum2` 与 `compress_lum2`。
+C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同的帧格式。调用 `max_compressed_size(input.size())` 分配目标缓冲区，再按 `compress(input, destination)` 返回的字节数截取压缩帧。`decompressed_size(frame)` 给出 `decompress(frame, destination)` 所需的目标容量。输入和输出是调用方提供且互不重叠的跨度。解码损坏的帧时，目标缓冲区可能保留已解码的前缀。显式写入 LUM2 时配套使用 `max_compressed_size_lum2` 与 `compress_lum2`。
 
 ## LUM3 帧格式
 

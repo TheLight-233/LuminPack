@@ -18,7 +18,7 @@
 
 [English](../README.md) · **简体中文**
 
-[安装](#安装) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [数据压缩](#数据压缩) &nbsp;·&nbsp; [基准测试](#基准测试) &nbsp;·&nbsp; [跨语言](#跨语言) &nbsp;·&nbsp; [使用指南](#使用指南)
+[安装](#安装) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [基准测试](#基准测试) &nbsp;·&nbsp; [跨语言](#跨语言) &nbsp;·&nbsp; [使用指南](#使用指南)
 
 </div>
 
@@ -266,51 +266,6 @@ public partial class Room
 [共享引用和循环引用 →](versioning.cn.md#reference-tracking)
 
 </details>
-
-<a id="数据压缩"></a>
-
-## 🗜️ 数据压缩
-
-用 `LuminCompressor` 压缩[快速开始](#快速开始)中序列化得到的 `bytes`，也可以给非托管类型的数组成员标注 `[LuminPackCompress]`，只压缩该数组。默认写入 **LUM3 Turbo**，解压时自动识别 LUM3 和 LUM2。
-
-```csharp
-using LuminPack.Utility;
-
-byte[] frame = LuminCompressor.Compress(bytes);
-byte[] unpacked = LuminCompressor.Decompress(frame);
-```
-
-通过第二个参数选择写入方式，例如 `LuminCompressor.Compress(bytes, LuminCompression.Compact)`。LUM3 的四个档位共用一个解码器。
-
-**本机实测（非 CI）** · Apple M5 Pro · ARM64 · .NET 11.0.1 Release · Silesia 语料库的 12 个文件 · `9e7ab721`
-
-| 写入方式 | 适用场景 | 压缩 MB/s ↑ | 解压 MB/s ↑ | 压后占原始大小 ↓ |
-| --- | --- | ---: | ---: | ---: |
-| LUM3 `Turbo` | 通用场景，默认档位 | 965 | 5,609 | 41.34% |
-| LUM3 `Fast` | 速度优先，跳过分块熵编码 | **1,008** | **5,800** | 45.84% |
-| LUM3 `Balanced` | 适当降低速度，进一步缩小体积 | 814 | 4,332 | 38.30% |
-| LUM3 `Compact` | 存储或传输时优先减小体积 | 710 | 3,048 | **34.14%** |
-| `Lum2` | 接收端仅支持 LUM2 | 622 | 3,321 | 42.37% |
-
-<details>
-<summary>测试方法及相对 Turbo 的耗时</summary>
-
-三个单线程进程各自预热后计时五轮，每轮随机打乱写入顺序。每个文件单独压缩并解压校验。吞吐量按原始总字节数 211,938,580 除以每轮总耗时计算，采用十进制 MB/s。压后大小包含帧头。表中各项取中位数。使用可复用的 Span 缓冲区时，五种写入方式在预热后的压缩和解压托管分配均为 0 字节。
-
-耗时比为该档位耗时除以同轮 Turbo 耗时，小于 1 表示更快。方括号内为第 25 和第 75 百分位。
-
-| 写入方式 | 压缩耗时 / Turbo | 解压耗时 / Turbo |
-| --- | ---: | ---: |
-| `Fast` | 0.946 [0.936, 0.959] | 0.964 [0.950, 0.999] |
-| `Balanced` | 1.169 [1.160, 1.174] | 1.306 [1.294, 1.323] |
-| `Compact` | 1.344 [1.333, 1.365] | 1.845 [1.837, 1.883] |
-| `Lum2` | 1.541 [1.522, 1.572] | 1.719 [1.681, 1.739] |
-
-[逐轮数据（CSV）](assets/benchmarks/compression-local.csv)
-
-</details>
-
-[缓冲区大小、帧格式与校验 →](compression.cn.md)
 
 <a id="基准测试"></a>
 
