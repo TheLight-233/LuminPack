@@ -59,6 +59,68 @@ public sealed class JsonIntegerArrayReadTest
         Check<ulong>([ulong.MinValue, 1, 9223372036854775808, 10000000000000000000, ulong.MaxValue]);
     }
 
+    /// <summary>Checks each integer width and every remainder after groups of eight digit and comma pairs.</summary>
+    [Fact]
+    public void SingleDigitGroupsLeaveTheFinalDelimiterForTheReader()
+    {
+        CheckDigitGroups<sbyte>();
+        CheckDigitGroups<byte>();
+        CheckDigitGroups<short>();
+        CheckDigitGroups<ushort>();
+        CheckDigitGroups<int>();
+        CheckDigitGroups<uint>();
+        CheckDigitGroups<long>();
+        CheckDigitGroups<ulong>();
+    }
+
+    /// <summary>Exercises unaligned input, both encodings, narrow and wide destinations, and a mixed suffix.</summary>
+    /// <typeparam name="T">An exact fixed-width integer.</typeparam>
+    private static void CheckDigitGroups<T>() where T : unmanaged, System.Numerics.IBinaryInteger<T>
+    {
+        for (int count = 128; count <= 136; count++)
+        {
+            var values = Enumerable.Range(0, count).Select(i => i % 10).ToArray();
+            var expected = values.Select(i => T.CreateChecked(i)).ToArray();
+            string json = "[" + string.Join(",", values) + "]";
+            VerifyRun<StrictUtf8, T>(Encoding.UTF8, json, expected);
+            VerifyRun<TestStrictUtf16Length, T>(Encoding.Unicode, json, expected);
+            VerifyRun<LuminPackUtf8TokenOptions, T>(Encoding.UTF8, json, expected);
+            VerifyRun<LuminPackUtf16TokenOptions, T>(Encoding.Unicode, json, expected);
+
+            values[33] = 10;
+            values[^2] = 127;
+            expected[33] = T.CreateChecked(10);
+            expected[^2] = T.CreateChecked(127);
+            json = "[" + string.Join(",", values) + "]";
+            VerifyRun<LuminPackFixedOptions<TestStrictUtf8Token>, T>(Encoding.UTF8, json, expected);
+            VerifyRun<TestStrictUtf16Token, T>(Encoding.Unicode, json, expected);
+        }
+    }
+
+    /// <summary>A malformed lane, partial final group or overflowing suffix cannot publish a prefix.</summary>
+    [Fact]
+    public void SingleDigitGroupsValidateEveryCodeUnitAndRestoreStateOnFailure()
+    {
+        string prefix = "[" + string.Concat(Enumerable.Repeat("0,1,2,3,4,5,6,7,", 16));
+        for (int lane = 0; lane < 16; lane++)
+        {
+            foreach (char replacement in new[] { ':', '\u0000', '\u012c', '\u0130', '\uff19' })
+            {
+                var input = (prefix + "8]").ToCharArray();
+                input[33 + lane] = replacement;
+                Decline<StrictUtf8, int>(Encoding.UTF8.GetBytes(input));
+                Decline<TestStrictUtf16Length, int>(Encoding.Unicode.GetBytes(input));
+            }
+        }
+        foreach (string tail in new[] { "", "]", "01]", "2147483648]", "-2147483649]", "1.0]", "9,]", "2 3]" })
+        {
+            Decline<StrictUtf8, int>(Encoding.UTF8.GetBytes(prefix + tail));
+            Decline<TestStrictUtf16Length, int>(Encoding.Unicode.GetBytes(prefix + tail));
+        }
+        Decline<LuminPackUtf16LengthOptions, byte>(Encoding.Unicode.GetBytes(prefix + "256]"));
+        Decline<LuminPackUtf8LengthOptions, short>(Encoding.UTF8.GetBytes(prefix + "-32769]"));
+    }
+
     /// <summary>Checks null and non-null extremes, all exact widths, token profiles and both encodings.</summary>
     [Fact]
     public void OptionalIntegersAndBooleanLiteralsKeepTheirExactTypes()

@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Runtime.Intrinsics;
 using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -62,8 +63,8 @@ public ref partial struct LuminPackJsonReader
         if (Buffer.Overlaps(MemoryMarshal.AsBytes(scratch)))
             return false;
         bool complete = width == 1
-            ? TryStageIntegerRun<byte, T, byte>(scratch, out count)
-            : TryStageIntegerRun<char, T, byte>(scratch, out count);
+            ? TryStageIntegerRun<byte, T, byte>(scratch, Position, 0, out count)
+            : TryStageIntegerRun<char, T, byte>(scratch, Position, 0, out count);
         if (complete && strict)
             GrammarState = JsonStateAfterValue;
         return complete;
@@ -213,7 +214,19 @@ public ref partial struct LuminPackJsonReader
         where TCodeUnit : unmanaged
     {
         var rented = ArrayPool<T>.Shared.Rent(capacity);
-        if (TryStageIntegerRun<TCodeUnit, T, TDigits>(rented, out count))
+        // Keep small local runs on the scalar path. Only the private cursor
+        // advances here. The scalar loop still checks the final value and delimiter.
+        int initial = Position;
+        int prefix = 0;
+        int step = Unsafe.SizeOf<TCodeUnit>();
+        if (typeof(TDigits) == typeof(byte) && LuminPackMarshal.IsFixedInteger<T>() && Unsafe.SizeOf<IntPtr>() == 8 &&
+            Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && rented.Length >= 128 &&
+            initial <= Buffer.Length - 16 * step && LoadPlainNumberCodeUnit(ref MemoryMarshal.GetReference(Buffer), initial + step, step) == ',')
+        {
+            prefix = StageDigitPairs<TCodeUnit, T>(Buffer.Slice(initial), rented);
+            initial += prefix * (2 * step);
+        }
+        if (TryStageIntegerRun<TCodeUnit, T, TDigits>(rented, initial, prefix, out count))
         {
             storage = rented;
             return true;
@@ -223,19 +236,80 @@ public ref partial struct LuminPackJsonReader
         return false;
     }
 
+    /// <summary>Stages complete groups of eight single decimal digits followed by commas.</summary>
+    /// <typeparam name="TCodeUnit">A UTF-8 byte or a UTF-16 character.</typeparam>
+    /// <typeparam name="T">The exact fixed-width integer destination.</typeparam>
+    /// <param name="input">The remaining document starting at the first digit.</param>
+    /// <param name="destination">The private element buffer.</param>
+    /// <returns>The number of validated elements before the first incomplete or different group.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int StageDigitPairs<TCodeUnit, T>(ReadOnlySpan<byte> input, scoped Span<T> destination)
+        where TCodeUnit : unmanaged
+    {
+        int width = 2 * Unsafe.SizeOf<TCodeUnit>();
+        int bound = Math.Min(input.Length / width, destination.Length) - 8;
+        ref byte source = ref MemoryMarshal.GetReference(input);
+        int index = 0;
+        while (index <= bound)
+        {
+            ref byte cursor = ref Unsafe.Add(ref source, (nint)(uint)(index * width));
+            // On little-endian input each lane holds a digit in its low half and
+            // a comma in its high half. Subtracting the pair "0," gives 0..9 only
+            // when both code units match, including the high bytes of UTF-16.
+            Vector128<ushort> digits;
+            if (Unsafe.SizeOf<TCodeUnit>() == 1)
+            {
+                digits = Vector128.LoadUnsafe(ref cursor).AsUInt16() - Vector128.Create((ushort)0x2C30);
+                if (!Vector128.LessThanOrEqualAll(digits, Vector128.Create((ushort)9)))
+                    break;
+            }
+            else
+            {
+                var bias = Vector128.Create(0x002C0030u);
+                var a = Vector128.LoadUnsafe(ref cursor).AsUInt32() - bias;
+                var b = Vector128.LoadUnsafe(ref cursor, 16).AsUInt32() - bias;
+                if (!Vector128.LessThanOrEqualAll(Vector128.Max(a, b), Vector128.Create(9u)))
+                    break;
+                digits = Vector128.Narrow(a, b);
+            }
+            ref T slot = ref Unsafe.Add(ref MemoryMarshal.GetReference(destination), (nint)(uint)index);
+            if (Unsafe.SizeOf<T>() == 1)
+                Vector128.Narrow(digits, digits).GetLower().StoreUnsafe(ref Unsafe.As<T, byte>(ref slot));
+            else if (Unsafe.SizeOf<T>() == 2)
+                digits.StoreUnsafe(ref Unsafe.As<T, ushort>(ref slot));
+            else if (Unsafe.SizeOf<T>() == 4)
+            {
+                Vector128.WidenLower(digits).StoreUnsafe(ref Unsafe.As<T, uint>(ref slot));
+                Vector128.WidenUpper(digits).StoreUnsafe(ref Unsafe.As<T, uint>(ref slot), 4);
+            }
+            else
+            {
+                var first = Vector128.WidenLower(digits);
+                var last = Vector128.WidenUpper(digits);
+                Vector128.WidenLower(first).StoreUnsafe(ref Unsafe.As<T, ulong>(ref slot));
+                Vector128.WidenUpper(first).StoreUnsafe(ref Unsafe.As<T, ulong>(ref slot), 2);
+                Vector128.WidenLower(last).StoreUnsafe(ref Unsafe.As<T, ulong>(ref slot), 4);
+                Vector128.WidenUpper(last).StoreUnsafe(ref Unsafe.As<T, ulong>(ref slot), 6);
+            }
+            index += 8;
+        }
+        return index;
+    }
+
     /// <summary>Decodes into private storage and commits the cursor only after the closing bracket.</summary>
     /// <typeparam name="TCodeUnit">The document character width.</typeparam>
     /// <typeparam name="T">The checked primitive or nullable element type.</typeparam>
     /// <typeparam name="TDigits">Whether to use scalar digits or wide decimal blocks.</typeparam>
     /// <param name="destination">The local or rented staging span.</param>
+    /// <param name="position">The private byte offset following any verified prefix.</param>
+    /// <param name="index">The number of elements already validated in the destination.</param>
     /// <param name="count">The completed element count, or zero on failure.</param>
     /// <returns>Whether every element and its delimiter were valid.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool TryStageIntegerRun<TCodeUnit, T, TDigits>(scoped Span<T> destination, out int count)
+    private bool TryStageIntegerRun<TCodeUnit, T, TDigits>(scoped Span<T> destination, int position, int index, out int count)
         where TCodeUnit : unmanaged
     {
         int step = Unsafe.SizeOf<TCodeUnit>();
-        int position = Position;
         int limit = Buffer.Length - step;
         bool boolean = typeof(T) == typeof(bool) || typeof(T) == typeof(bool?);
         bool optional = typeof(T) == typeof(int?) || typeof(T) == typeof(long?) || typeof(T) == typeof(uint?) ||
@@ -249,7 +323,6 @@ public ref partial struct LuminPackJsonReader
             typeof(T) == typeof(int?) || typeof(T) == typeof(long?) || typeof(T) == typeof(short?) || typeof(T) == typeof(sbyte?);
         ulong maximum = (signed ? (ulong)long.MaxValue : ulong.MaxValue) >> (8 * (8 - width));
         ref byte source = ref MemoryMarshal.GetReference(Buffer);
-        int index = 0;
         while (index < destination.Length && position <= limit)
         {
             int unit = LoadPlainNumberCodeUnit(ref source, position, step);
