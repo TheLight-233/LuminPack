@@ -1,0 +1,143 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using LuminPack.Internal;
+using LuminPack.Option;
+
+namespace LuminPack.Core;
+
+public ref partial struct LuminPackJsonReader
+{
+    /// <summary>Reads a literal property name and selects its value on a built-in object profile.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <param name="key">The fresh key on success.</param>
+    /// <returns>False to resume ordinary tokenization at the original cursor.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadCompactProperty<TOptions>(out string key) where TOptions : struct, ILuminPackOptions
+    {
+        key = null!;
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
+            (!IsBuiltInStrictJson<TOptions>() && !CanStageCollection<TOptions>(includeTokens: true)) ||
+            Depth <= 0 || !IsCurrentContainerObject())
+            return false;
+        if (default(TOptions).JsonByteCount(1) == sizeof(char))
+            return TryReadCompactUtf16Property<TOptions>(out key);
+
+        // Follow the key-to-colon transition of yyjson's read_root_minify.
+        // A miss must leave the separator for the normal grammar reader.
+        int index = Position;
+        if ((uint)index >= (uint)Buffer.Length)
+            return false;
+        if (IsBuiltInStrictJson<TOptions>() ? GrammarState == JsonStateAfterValue : CurrentTokenType != JsonTokenType.ObjectStart)
+        {
+            if (Buffer[index++] != ',')
+                return false;
+        }
+        else if (IsBuiltInStrictJson<TOptions>() && GrammarState != JsonStateNameOrEnd)
+            return false;
+        if (index < Buffer.Length && Buffer[index] <= 0x20)
+            index = SkipUtf8Indentation(Buffer, index);
+        if (index == Buffer.Length || Buffer[index] != '"')
+            return false;
+
+        var source = Buffer.Slice(index + 1);
+        int size;
+        // The final candidate at index 15 must still have its colon
+        // and at least one byte for selecting the next value.
+        bool hasBlock = source.Length >= 18;
+        if (hasBlock && (size = FirstAsciiStop(ref MemoryMarshal.GetReference(source))) < 16)
+        {
+            ref byte name = ref MemoryMarshal.GetReference(source);
+            if (Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref name, size)) != 0x3a22)
+                return false;
+        }
+        else if ((size = ReadLongAsciiProperty(source, hasBlock ? 16 : 0)) < 0)
+            return false;
+        int end = index + size + 3;
+        if (Buffer[end] == ' ')
+            end++;
+        if (!IsBuiltInStrictJson<TOptions>() && (end >= Buffer.Length || !IsCompactValueHead((char)Buffer[end])))
+            return false;
+        key = WidenAscii(ref MemoryMarshal.GetReference(source), size);
+        CompleteValue();
+        if (IsBuiltInStrictJson<TOptions>())
+            GrammarState = JsonStateValue;
+        return SelectPropertyValue<TOptions>(end);
+    }
+
+    /// <summary>Checks longer property names and names near the end of the input.</summary>
+    /// <param name="source">Bytes following the opening quote.</param>
+    /// <param name="checkedBytes">The literal ASCII prefix already checked by the caller.</param>
+    /// <returns>The name length in bytes, or minus one for a miss.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ReadLongAsciiProperty(ReadOnlySpan<byte> source, int checkedBytes)
+    {
+        ReadOnlySpan<byte> tail = source.Slice(checkedBytes);
+        int length = FindUtf8StringSpecial(tail, out bool ascii);
+        if (length < 0 || length > tail.Length - 3 || tail[length] != '"' || tail[length + 1] != ':' ||
+            (!ascii && !System.Text.Ascii.IsValid(tail.Slice(0, length))))
+            return -1;
+        return checkedBytes + length;
+    }
+
+    /// <summary>Checks a complete UTF-16 property head without consuming a partial separator or a name escape.</summary>
+    /// <typeparam name="TOptions">The admitted UTF-16 profile.</typeparam>
+    /// <param name="key">The literal name on success.</param>
+    /// <returns>Whether the value head has been selected.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryReadCompactUtf16Property<TOptions>(out string key) where TOptions : struct, ILuminPackOptions
+    {
+        key = null!;
+        bool first = CurrentTokenType == JsonTokenType.ObjectStart;
+        if (IsBuiltInStrictJson<TOptions>() && GrammarState != (first ? JsonStateNameOrEnd : JsonStateAfterValue))
+            return false;
+
+        int prefix = first ? 1 : 2;
+        long remaining = Remaining;
+        if (remaining < (prefix + 3) * sizeof(char) || remaining > Buffer.Length)
+            return false;
+        int available = (int)(remaining >> 1);
+        ref char start = ref Unsafe.As<byte, char>(ref Current);
+        if (first ? start != '"' : Unsafe.ReadUnaligned<uint>(ref Current) != 0x0022002Cu)
+        {
+            if (!first && start != ',')
+                return false;
+            while (IsJsonWhitespace(Unsafe.Add(ref start, prefix - 1)))
+            {
+                if (++prefix > available - 3)
+                    return false;
+            }
+            if (Unsafe.Add(ref start, prefix - 1) != '"')
+                return false;
+        }
+
+        ref char name = ref Unsafe.Add(ref start, prefix);
+        int length = LuminPackJsonStringScan.Utf16Stop(ref name, available - prefix);
+        // Leave a closing quote, a colon and at least one complete value code unit.
+        if ((uint)length > (uint)(available - prefix - 3) ||
+            Unsafe.ReadUnaligned<uint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref name, length))) != 0x003a0022u)
+            return false;
+        int end = prefix + length + 2;
+        if (Unsafe.Add(ref start, end) == ' ' && ++end == available)
+            return false;
+        if (!IsCompactValueHead(Unsafe.Add(ref start, end)))
+            return false;
+
+        key = new string(MemoryMarshal.CreateReadOnlySpan(ref name, length));
+        CompleteValue();
+        if (IsBuiltInStrictJson<TOptions>())
+            GrammarState = JsonStateValue;
+        return SelectPropertyValue<TOptions>(Position + end * sizeof(char));
+    }
+
+    /// <summary>Leaves missing values and nonstandard token heads to the ordinary dictionary reader.</summary>
+    /// <param name="head">The first complete code unit after the property separator.</param>
+    /// <returns>Whether the normal selector can begin a JSON value here.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsCompactValueHead(char head) =>
+        head == '"' || (uint)(head - '0') <= 9u || head is '-' or '{' or '[' or 'n' or 't' or 'f';
+}
+#endif

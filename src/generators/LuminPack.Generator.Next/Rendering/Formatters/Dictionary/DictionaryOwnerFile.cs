@@ -1245,7 +1245,7 @@ internal static class DictionaryOwnerFile
                             GenericIdentity.IsRaw(GenericFormatterReuse.Real(value)));
                     w.Line("if (value is null)");
                     w.Indented(() => w.Line("value = new " + dictionary + "(" +
-                        (contractModel?.Supports("JsonObjectCapacity") == true ? "reader.GetObjectCapacityHint<TLuminProfile>(1536)" : "") + ");"));
+                        (contractModel?.Supports("JsonObjectCapacity") == true ? "reader.GetObjectCapacityHint<TLuminProfile>(64)" : "") + ");"));
                     w.Line("else");
                     w.Indented(() => w.Line("value.Clear();"));
                     w.Blank();

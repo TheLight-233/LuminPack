@@ -19,11 +19,16 @@ public sealed class JsonDictionaryStorageTest
     [InlineData(true)]
     public void CapacityDoesNotReadOrValidateProperties(bool utf16)
     {
-        foreach (int count in new[] { 0, 1, 15, 16, 31, 64, 199, 4096, 4097 })
+        foreach (int count in new[] { 0, 1, 3, 4, 7, 8, 15, 16, 31, 64, 199, 4096, 4097 })
         {
             string json = "{" + string.Join(",", Enumerable.Range(0, count).Select(i => $"\"key{i}\":{i}")) + "}";
-            Assert.Equal(count is >= 16 and <= 4096 ? count : 0, Hint(json, utf16));
+            Assert.Equal(count is >= 4 and <= 4096 && json.Length - 2 >= 64 ? count : 0, Hint(json, utf16));
             Assert.Equal(0, Hint(json.Substring(0, json.Length - 1), utf16));
+        }
+        foreach (int count in new[] { 3, 4, 5 })
+        {
+            string json = "{" + string.Join(",", Enumerable.Range(0, count).Select(i => $"\"long-property-name-{i}\":{i}")) + "}";
+            Assert.Equal(count < 4 ? 0 : count, Hint(json, utf16));
         }
         Assert.Equal(0, Hint("{\"k\":\"" + new string(':', 4095) + "\"}", utf16));
         Assert.Equal(0, Hint("{\"k\":\"" + new string('x', 131072) + "\"}", utf16));
@@ -92,6 +97,61 @@ public sealed class JsonDictionaryStorageTest
         Assert.Same(StringComparer.OrdinalIgnoreCase, custom.Comparer);
         LuminPackSerializer.DeserializeJson("{\"a\":3,\"a\":5}", ref destination);
         Assert.Equal(5, Assert.Single(destination).Value);
+    }
+
+    /// <summary>Checks both compact encodings at vector boundaries, with whitespace and mixed value types.</summary>
+    [Fact]
+    public void CompactPropertiesKeepTheSelectedFormatterAndGrammar()
+    {
+        for (int length = 0; length <= 33; length++)
+        {
+            string key = new string('a', length) + "\u4E2D";
+            string text = "{\r\n  \"" + key + "\": [1,2],\t\"\":null,\n\"tail\":[3],\"t\\u0061il\":[4]}";
+            byte[] wide = Encoding.Unicode.GetBytes(text);
+            byte[] narrow = Encoding.UTF8.GetBytes(text);
+            Check(LuminPackSerializer.DeserializeJson<Dictionary<string, int[]>, LuminPackUtf16LengthOptions>(wide));
+            Check(LuminPackSerializer.DeserializeJson<Dictionary<string, int[]>, LuminPackUtf8LengthOptions>(narrow));
+            Check(LuminPackSerializer.DeserializeJson<Dictionary<string, int[]>, TestStrictUtf16Length>(wide));
+            Check(LuminPackSerializer.DeserializeJson<Dictionary<string, int[]>, TestStrictUtf8Length>(narrow));
+
+            void Check(Dictionary<string, int[]> actual)
+            {
+                Assert.Equal(new[] { key, "", "tail" }, actual.Keys);
+                Assert.Equal(new[] { 1, 2 }, actual[key]);
+                Assert.Null(actual[""]);
+                Assert.Equal(4, Assert.Single(actual["tail"]));
+            }
+        }
+    }
+
+    /// <summary>A partial property must leave the grammar, token and cursor unmodified for ordinary tokenization.</summary>
+    [Fact]
+    public void CompactPropertyFailuresLeaveTheInputUntouched()
+    {
+        foreach (string suffix in new[] { "", "\"", "\":", "\" :1}", "\"!1}", "\\n\":1}", "\u0001\":1}" })
+        for (int length = 0; length <= 33; length++)
+        {
+            string json = "{\n  \"" + new string('a', length) + suffix;
+            var narrow = Encoding.UTF8.GetBytes(json);
+            var wide = Encoding.Unicode.GetBytes(json);
+            Miss<LuminPackUtf8LengthOptions>(narrow);
+            Miss<LuminPackUtf16LengthOptions>(wide);
+            Miss<TestStrictUtf16Length>(wide);
+            Miss<TestStrictUtf16Length>(wide.AsSpan(0, wide.Length - 1));
+        }
+
+        static void Miss<TOptions>(ReadOnlySpan<byte> input) where TOptions : struct, ILuminPackOptions
+        {
+            var reader = new LuminPackJsonReader(ref input, null!);
+            reader.TryConsumeObjectStart<TOptions>();
+            int position = reader.Position;
+            byte grammar = reader.GrammarState;
+            var token = reader.CurrentTokenType;
+            Assert.False(reader.TryReadCompactProperty<TOptions>(out _));
+            Assert.Equal(position, reader.Position);
+            Assert.Equal(grammar, reader.GrammarState);
+            Assert.Equal(token, reader.CurrentTokenType);
+        }
     }
 
     /// <summary>Returns an estimate while checking the caller's reader state.</summary>

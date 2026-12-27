@@ -111,14 +111,14 @@ namespace LuminPack.Core
             static int Estimate<T>(ReadOnlySpan<T> text, T end, T colon, T quote, int minimumLength) where T : IEquatable<T>
             {
                 int length = text.Slice(0, Math.Min(text.Length, 131072)).IndexOf(end);
-                if (length < Math.Max(128, minimumLength))
+                if (length < Math.Max(64, minimumLength))
                     return 0;
                 var content = text.Slice(0, length);
                 int count = content.Count(colon);
-                if (count is < 16 or > 4096)
+                if (count is < 4 or > 4096)
                     return 0;
                 int hint = Math.Min(count, content.Count(quote) / 2);
-                return hint >= 16 ? hint : 0;
+                return hint >= 4 ? hint : 0;
             }
         }
 #endif
