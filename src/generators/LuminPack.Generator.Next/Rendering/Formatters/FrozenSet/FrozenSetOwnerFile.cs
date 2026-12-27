@@ -106,7 +106,7 @@ internal static class FrozenSetOwnerFile
             w.Line("while (frozenIndex < length);");
             if (prepared)
                 w.Close();
-            FrozenOrderEmitter.Finish(w, "hashSet", c.Scalar, map: false);
+            FrozenOrderEmitter.Finish(w, "hashSet", c.Scalar);
         }
         else if (raw)
         {
@@ -146,10 +146,11 @@ internal static class FrozenSetOwnerFile
     /// <param name="c">The case or formatter context in scope.</param>
     private static void BeforeJson(EnumerableOwnerContext c)
     {
-        if (c.Supports("FrozenOrder"))
-            FrozenOrderEmitter.Start(c.W, c.Sequence, json: true);
+        bool ordered = c.Supports("FrozenOrder");
+        if (ordered)
+            FrozenOrderEmitter.Start(c.W, c.Sequence, json: true, strict: c.Supports("StrictJsonTextCandidate"));
         c.W.Line(c.Supports("RentFrozenSet") ?
-            "var staged = global::LuminPack.Utility.LuminFrozenConstruction.RentSet<" + c.Scalar + ">(0);" :
+            "var staged = " + (ordered ? "matching ? null! : " : "") + "global::LuminPack.Utility.LuminFrozenConstruction.RentSet<" + c.Scalar + ">(0);" :
             "var staged = new global::System.Collections.Generic.HashSet<" + c.Scalar + ">();");
         if (c.Supports("RentFrozenSet"))
         {
@@ -163,7 +164,7 @@ internal static class FrozenSetOwnerFile
     private static void AfterJson(EnumerableOwnerContext c)
     {
         if (c.Supports("FrozenOrder"))
-            FrozenOrderEmitter.Finish(c.W, "staged", c.Scalar, map: false);
+            FrozenOrderEmitter.Finish(c.W, "staged", c.Scalar);
         else
             c.W.Line("value = global::System.Collections.Frozen.FrozenSet.ToFrozenSet(staged);");
         if (!c.Supports("RentFrozenSet"))
@@ -171,7 +172,8 @@ internal static class FrozenSetOwnerFile
         c.W.Close();
         c.W.Line("finally");
         c.W.Open();
-        c.W.Line("global::LuminPack.Utility.LuminFrozenConstruction.ReturnSet(staged);");
+        c.W.Line((c.Supports("FrozenOrder") ? "if (staged is not null) " : "") +
+            "global::LuminPack.Utility.LuminFrozenConstruction.ReturnSet(staged);");
         c.W.Close();
     }
 }

@@ -1143,11 +1143,21 @@ internal static class FormatterCapabilities
                 t.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(t) &&
                 t.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)))
                 result.Add("FrozenOrder");
+            if (result.Contains("FrozenOrder") && FormatterRuntimeTraits.HasStrictJsonProfile(compilation))
+                result.Add("StrictJsonTextCandidate");
+            if (definition == "System.Collections.Frozen.FrozenSet" && result.Contains("FrozenOrder") &&
+                named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasJsonStringLiteral(compilation))
+                result.Add("ReadJsonStringLiteral");
             if (definition == "System.Collections.Frozen.FrozenDictionary" && result.Contains("FrozenOrder") &&
                 named.TypeArguments[0].SpecialType == SpecialType.System_String &&
-                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } frozenBuilder &&
-                FormatterConcurrentTraits.HasStringMapReader(compilation, frozenBuilder, prepared: true))
-                result.Add("ReadPreparedFrozenMap");
+                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } frozenBuilder)
+            {
+                if (FormatterConcurrentTraits.HasStringMapReader(compilation, frozenBuilder, prepared: true))
+                    result.Add("ReadPreparedFrozenMap");
+                if (named.TypeArguments[1].SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
+                    FormatterConcurrentTraits.HasJsonStringMapReader(compilation, frozenBuilder, prepared: true))
+                    result.Add("PreparedJsonStringMap");
+            }
             if (definition == "System.Collections.Frozen.FrozenDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
                 named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } frozenRecord &&
                 TypeModelFactory.IsPackable(frozenRecord) && !TypeModelFactory.TracksReferences(frozenRecord) &&

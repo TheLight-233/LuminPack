@@ -1455,8 +1455,16 @@ internal static class PairedDictionaryOwnerTemplate
                         bool prepared = key == "string" && context.UsesRawOrStringEntries && context.Supports("PreparedJsonStringMap");
                         if (prepared)
                         {
-                            w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
-                                ", TLuminProfile>(ref reader, staged, true))");
+                            string call = "global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
+                                ", TLuminProfile>(ref reader, staged, true)";
+                            if (ordered)
+                            {
+                                w.Line("if (!matching && " + call + ")");
+                                w.Indented(() => w.Line("frozenIndex = staged.Count;"));
+                                w.Line("else");
+                            }
+                            else
+                                w.Line("if (!" + call + ")");
                             w.Open();
                         }
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,

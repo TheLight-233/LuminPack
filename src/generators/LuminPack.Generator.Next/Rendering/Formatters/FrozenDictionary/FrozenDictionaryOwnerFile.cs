@@ -133,7 +133,7 @@ internal static class FrozenDictionaryOwnerFile
         if (bounded || prepared || c.FreshPayloadMap)
             w.Close();
         if (ordered)
-            FrozenOrderEmitter.Finish(w, "dict", c.Key, map: true);
+            FrozenOrderEmitter.Finish(w, "dict", c.Key, c.Value);
         else
             w.Line("value = global::System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(dict);");
         if (scalar)
@@ -152,10 +152,11 @@ internal static class FrozenDictionaryOwnerFile
     /// <param name="c">The case or formatter context in scope.</param>
     private static void BeforeJson(PairedDictionaryContext c)
     {
-        if (c.UsesRawOrStringEntries && c.Supports("FrozenOrder"))
-            FrozenOrderEmitter.Start(c.W, c.Dictionary, json: true);
+        bool ordered = c.UsesRawOrStringEntries && c.Supports("FrozenOrder");
+        if (ordered)
+            FrozenOrderEmitter.Start(c.W, c.Dictionary, json: true, strict: c.Supports("StrictJsonTextCandidate"));
         c.W.Line(c.Supports("RentFrozenDictionary") ?
-            "var staged = global::LuminPack.Utility.LuminFrozenConstruction.RentDictionary<" + c.Key + ", " + c.Value + ">(0);" :
+            "var staged = " + (ordered ? "matching ? null! : " : "") + "global::LuminPack.Utility.LuminFrozenConstruction.RentDictionary<" + c.Key + ", " + c.Value + ">(0);" :
             "var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">();");
         if (c.Supports("RentFrozenDictionary"))
         {
@@ -169,7 +170,7 @@ internal static class FrozenDictionaryOwnerFile
     private static void AfterJson(PairedDictionaryContext c)
     {
         if (c.UsesRawOrStringEntries && c.Supports("FrozenOrder"))
-            FrozenOrderEmitter.Finish(c.W, "staged", c.Key, map: true);
+            FrozenOrderEmitter.Finish(c.W, "staged", c.Key, c.Value);
         else
             c.W.Line("value = global::System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(staged);");
         if (!c.Supports("RentFrozenDictionary"))
@@ -177,7 +178,8 @@ internal static class FrozenDictionaryOwnerFile
         c.W.Close();
         c.W.Line("finally");
         c.W.Open();
-        c.W.Line("global::LuminPack.Utility.LuminFrozenConstruction.ReturnDictionary(staged);");
+        c.W.Line((c.UsesRawOrStringEntries && c.Supports("FrozenOrder") ? "if (staged is not null) " : "") +
+            "global::LuminPack.Utility.LuminFrozenConstruction.ReturnDictionary(staged);");
         c.W.Close();
     }
 }

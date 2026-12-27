@@ -1325,6 +1325,8 @@ internal static class EnumerableOwnerTemplate
                         {
                             FrozenOrderEmitter.Compare(w, scalar);
                             w.Line("if (!matching) " + spec.JsonAdd);
+                            if (context.Text && context.Supports("ReadJsonStringLiteral"))
+                                FrozenOrderEmitter.ReadSetLiterals(w);
                         }, spec.JsonEmptyBeforeStaging, context.Text ? FrozenOrderEmitter.Seed("Items") : "default !");
                     }
                     else

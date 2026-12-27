@@ -9,6 +9,121 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class FrozenOrderReuseTest
 {
+    /// <summary>Verifies each JSON set against a recognized result and checks the shared position budget.</summary>
+    /// <param name="leftCount">The first input length.</param>
+    /// <param name="rightCount">The second input length.</param>
+    /// <param name="fits">Whether both weak results can share the retained positions.</param>
+    [Theory]
+    [InlineData(1, 2, true)]
+    [InlineData(7, 8, true)]
+    [InlineData(2048, 2048, true)]
+    [InlineData(2048, 2049, false)]
+    [InlineData(2049, 2049, false)]
+    public void JsonSetsShareOnlyTheBoundedPositionBudget(int leftCount, int rightCount, bool fits)
+    {
+        var a = Enumerable.Range(0, leftCount).Select(i => i == 2 ? null : "left-" + i).ToArray();
+        var b = Enumerable.Range(0, rightCount).Select(i => i == 3 ? null : "right-" + i).ToArray();
+        string first = LuminPackSerializer.SerializeJson(a);
+        string second = LuminPackSerializer.SerializeJson(b);
+        FrozenSet<string?> target = null!;
+        for (int i = 0; i < 3; i++)
+        {
+            Read(first);
+            Read(second);
+        }
+        var left = Read(first);
+        var right = Read(second);
+        Assert.Equal(fits, ReferenceEquals(left, Read(first)));
+        Assert.Equal(fits, ReferenceEquals(right, Read(second)));
+        Assert.True(left.SetEquals(a));
+        Assert.True(right.SetEquals(b));
+        var prior = target;
+        Assert.ThrowsAny<Exception>(() => Read(first[..^1]));
+        Assert.Same(prior, target);
+        target = a.ToFrozenSet();
+        Assert.NotSame(left, Read(first));
+        Assert.True(target.SetEquals(a));
+
+        FrozenSet<string?> Read(string data)
+        {
+            LuminPackSerializer.DeserializeJson(data, ref target);
+            return target;
+        }
+    }
+
+#if !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks later values after the first property and rejects duplicates on both builder paths.</summary>
+    [Fact]
+    public void StrictJsonMapsAlwaysVerifyTheWholeInput()
+    {
+        var text = new Dictionary<string, string?> { ["same"] = null, ["line\n"] = "old", ["final"] = "A" };
+        var a = System.Text.Encoding.UTF8.GetBytes(LuminPackSerializer.SerializeJson(text));
+        text["final"] = "B";
+        var b = System.Text.Encoding.UTF8.GetBytes(LuminPackSerializer.SerializeJson(text));
+        FrozenDictionary<string, string?> target = null!;
+        for (int i = 0; i < 4; i++)
+        {
+            Read(a);
+            Read(b);
+        }
+        var first = Read(a);
+        var second = Read(b);
+        Assert.Same(first, Read(a));
+        Assert.Same(second, Read(b));
+        Assert.Equal("A", first["final"]);
+        Assert.Equal("B", second["final"]);
+        Assert.Null(first["same"]);
+        Assert.ThrowsAny<Exception>(() => Read(a[..^1]));
+        Assert.Same(second, target);
+        byte[] invalid = "{\"same\":null,\"line\\n\":\"old\",\"final\":\"B\",\"final\":\"X\"}"u8.ToArray();
+        Assert.Throws<ArgumentException>(() => Read(invalid));
+        Assert.Same(second, target);
+        target = null!;
+        Assert.Throws<ArgumentException>(() => Read(invalid));
+        Assert.Null(target);
+        Assert.Equal("B", Read(b)["final"]);
+
+        FrozenDictionary<string, string?> Read(byte[] data)
+        {
+            LuminPackSerializer.DeserializeJson<FrozenDictionary<string, string?>, TestStrictUtf8Length>(data, ref target);
+            return target;
+        }
+    }
+#endif
+
+    /// <summary>Checks exact replay before a literal mismatch, a duplicate set item or a shorter map.</summary>
+    [Fact]
+    public void JsonChangesReplayCheckedKeysBeforeAddingNewOnes()
+    {
+        string[] keys = Enumerable.Range(0, 71).Select(i => "entry-" + i).ToArray();
+        var map = keys.ToDictionary(k => k, k => k + "-value");
+        var original = LuminPackSerializer.SerializeJson(map);
+        FrozenSet<string> set = null!;
+        FrozenDictionary<string, string> decoded = null!;
+        for (int i = 0; i < 3; i++)
+            LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(keys), ref set);
+        var before = set;
+        keys[23] = keys[0];
+        keys[45] = "new\tvalue";
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(keys), ref set);
+        Assert.Equal(keys.ToFrozenSet().ToArray(), set.ToArray());
+        Assert.Equal(71, before.Count);
+        for (int i = 0; i < 3; i++)
+            LuminPackSerializer.DeserializeJson(original, ref decoded);
+        var previous = decoded;
+        string duplicate = original[..^1] + ",\"entry-1\":\"duplicate\"}";
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson(duplicate, ref decoded));
+        Assert.Same(previous, decoded);
+        var external = map.ToFrozenDictionary();
+        decoded = external;
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson(duplicate, ref decoded));
+        Assert.Same(external, decoded);
+        map.Remove("entry-70");
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(map), ref decoded);
+        Assert.Equal(map.ToFrozenDictionary().ToArray(), decoded.ToArray());
+        Assert.Equal(71, previous.Count);
+    }
+
     /// <summary>Compares a reordered set with an ordinary freeze, including a null and duplicate elements.</summary>
     /// <param name="json">Whether to exercise the JSON array reader.</param>
     [Theory]

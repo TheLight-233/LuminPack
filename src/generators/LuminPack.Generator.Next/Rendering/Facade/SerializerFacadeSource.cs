@@ -136,14 +136,15 @@ namespace LuminPack
             {
                 var slot = s_last;
                 bool eligible = current is null;
-                if (count > 0 && slot?._previous is { } previous && slot._count != 0 && previous._count != 0 &&
+                if (!input.IsEmpty && slot?._previous is { } previous && slot._count != 0 && previous._count != 0 &&
                     slot._family == typeof(T) && previous._family == typeof(T))
                 {
                     // Only the recorded destination can switch to its paired result. The hint
                     // selects a candidate for the ordinary full comparison in wire order.
                     eligible = eligible || slot.Owns(current!) || previous.Owns(current!);
-                    if (eligible && previous._count == count && (slot._count != count || input.Length < slot._bytes ||
-                        Hint(input.Slice(0, slot._bytes)) != slot._hint))
+                    // JSON has no count prefix. Compare a bounded window before decoding every candidate entry.
+                    if (eligible && (count < 0 || previous._count == count) && ((count >= 0 && slot._count != count) ||
+                        input.Length < slot._bytes || Hint(input.Slice(0, slot._bytes)) != slot._hint))
                         slot = previous;
                 }
                 if (slot is not null && slot._count != 0 && (count < 0 || count == slot._count) &&
@@ -160,15 +161,15 @@ namespace LuminPack
             private bool Owns(object current) =>
                 _result.TryGetTarget(out var target) && global::System.Object.ReferenceEquals(target, current);
 
-            // Require a recurrence before splitting the position budget between two binary results.
-            internal static bool Admit<T>(T result, int hint, int binaryCount = 0, int bytes = 0)
+            // Require a recurrence before splitting the position budget between two results.
+            internal static bool Admit<T>(T result, int hint, int entryCount = 0, int bytes = 0)
             {
                 var slot = s_last ??= new LuminFrozenOrder();
                 bool same = slot._family == typeof(T);
                 bool repeated = same && slot._hint == hint;
-                bool alternating = same && binaryCount > 0 && binaryCount <= Limit / 2 && slot._count <= Limit / 2 &&
+                bool alternating = same && entryCount > 0 && entryCount <= Limit / 2 && slot._count <= Limit / 2 &&
                     !repeated && slot._previousHint == hint;
-                int? preceding = same && binaryCount > 0 && slot._bytes > 0 ? slot._hint : (int?)null;
+                int? preceding = same && entryCount > 0 && slot._bytes > 0 ? slot._hint : (int?)null;
                 if (alternating && slot._count != 0)
                 {
                     if (slot._positions.Length > Limit / 2)
@@ -181,7 +182,7 @@ namespace LuminPack
                 else
                     slot._previous = null;
                 slot._previousHint = preceding;
-                slot._bytes = binaryCount > 0 ? bytes : 0;
+                slot._bytes = entryCount > 0 ? bytes : 0;
                 slot._hint = hint;
                 slot._family = typeof(T);
                 slot._count = 0;

@@ -9,21 +9,23 @@ internal static class FrozenOrderEmitter
     /// <param name="w">The formatter body.</param>
     /// <param name="type">The closed frozen type.</param>
     /// <param name="json">Whether to check the built-in JSON profiles.</param>
-    internal static void Start(CodeWriter w, string type, bool json)
+    /// <param name="strict">Whether Core exposes the exact built-in strict profile check.</param>
+    internal static void Start(CodeWriter w, string type, bool json, bool strict = false)
     {
         if (json)
         {
             const string test = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
             w.Line("bool track = " + test + "LuminPackDefaultOptions) || " + test + "LuminPackUtf16LengthOptions) ||");
-            w.Line("    " + test + "LuminPackUtf8LengthOptions) || " + test + "LuminPackUtf8TokenOptions) || " + test + "LuminPackUtf16TokenOptions);");
+            w.Line("    " + test + "LuminPackUtf8LengthOptions) || " + test + "LuminPackUtf8TokenOptions) || " + test + "LuminPackUtf16TokenOptions)" +
+                (strict ? " || global::LuminPack.Core.LuminPackJsonReader.IsBuiltInStrictJson<TLuminProfile>();" : ";"));
         }
         else
             ImmutableInterfaceOwnerFile.TextProbeGuard(w);
-        if (!json)
-            w.Line("int frozenStart = operationState.Position;");
+        string input = json ? "reader" : "operationState";
+        w.Line("int frozenStart = " + input + ".Position;");
         w.Line("global::System.ReadOnlySpan<ushort> frozenOrder = default;");
         w.Line("var frozen = track ? LuminFrozenOrder.Find<" + type + ">(value, " + (json ? "-1" : "length") + ", out frozenOrder" +
-            (json ? "" : ", operationState.Buffer.Slice(frozenStart)") + ") : null;");
+            ", " + input + ".Buffer.Slice(frozenStart)) : null;");
         w.Line("bool matching = frozen is not null;");
         w.Line("int frozenIndex = 0;");
     }
@@ -44,12 +46,7 @@ internal static class FrozenOrderEmitter
         w.Line("if (matching && (frozenIndex >= frozenOrder.Length || !(" + (item == null ?
             Same(key, "item", "Items") : Same(key, "key", "Keys") + " && " + Same(item, "itemValue", "Values")) + ")))");
         w.Open();
-        if (builder != "staged")
-        {
-            string rent = item == null ? "RentSet<" + key + ">" : "RentDictionary<" + key + ", " + item + ">";
-            w.Line(builder + " = global::LuminPack.Utility.LuminFrozenConstruction." + rent + "(length);");
-        }
-        Replay(w, builder, item != null);
+        Replay(w, builder, key, item);
         w.Line("matching = false;");
         w.Close();
         w.Line("frozenIndex++;");
@@ -62,12 +59,39 @@ internal static class FrozenOrderEmitter
         }
     }
 
-    /// <summary>Populates the builder once at the first changed or missing item.</summary>
+    /// <summary>Reads adjacent JSON strings in the checked input order after the first selected token.</summary>
+    /// <param name="w">The current set loop.</param>
+    internal static void ReadSetLiterals(CodeWriter w)
+    {
+        w.Line("while (reader.TryReadNextStringLiteral<TLuminProfile>(out var literal))");
+        w.Open();
+        w.Line("if (matching)");
+        w.Open();
+        w.Line("if (frozenIndex < frozenOrder.Length && frozen!.Items[frozenOrder[frozenIndex]] is { } seed &&");
+        w.Line("    global::System.MemoryExtensions.SequenceEqual<char>(literal, global::System.MemoryExtensions.AsSpan(seed)))");
+        w.Open();
+        w.Line("frozenIndex++;");
+        w.Line("continue;");
+        w.Close();
+        Replay(w, "staged", "string", null);
+        w.Line("matching = false;");
+        w.Close();
+        w.Line("staged.Add(new string(literal));");
+        w.Line("frozenIndex++;");
+        w.Close();
+    }
+
+    /// <summary>Rents and populates the builder once at the first changed or missing item.</summary>
     /// <param name="w">The formatter body.</param>
     /// <param name="builder">The exclusive construction builder.</param>
-    /// <param name="map">Whether the owner is a dictionary.</param>
-    private static void Replay(CodeWriter w, string builder, bool map)
+    /// <param name="key">The key or element type.</param>
+    /// <param name="item">The value type for a dictionary, otherwise null.</param>
+    private static void Replay(CodeWriter w, string builder, string key, string? item)
     {
+        bool map = item != null;
+        string rent = map ? "RentDictionary<" + key + ", " + item + ">" : "RentSet<" + key + ">";
+        string capacity = builder == "staged" ? "frozenOrder.Length" : "length";
+        w.Line(builder + " = global::LuminPack.Utility.LuminFrozenConstruction." + rent + "(" + capacity + ");");
         w.Line("for (int prior = 0; prior < frozenIndex; prior++)");
         w.Open();
         w.Line("int at = frozenOrder[prior];");
@@ -79,43 +103,41 @@ internal static class FrozenOrderEmitter
     /// <param name="w">The formatter body.</param>
     /// <param name="builder">The exclusive builder.</param>
     /// <param name="key">The key or element type.</param>
-    /// <param name="map">Whether the owner is a dictionary.</param>
-    internal static void Finish(CodeWriter w, string builder, string key, bool map)
+    /// <param name="item">The value type for a dictionary, otherwise null.</param>
+    internal static void Finish(CodeWriter w, string builder, string key, string? item = null)
     {
+        bool map = item != null;
+        bool json = builder == "staged";
         const string runtime = "global::LuminPack.Utility.LuminFrozenConstruction.";
         string family = map ? "FrozenDictionary" : "FrozenSet";
         string keys = map ? "Keys" : "Items";
         string cursor = builder + (map ? ".Keys" : "") + ".GetEnumerator()";
-        w.Line("if (matching && frozenIndex == frozenOrder.Length)");
+        if (json)
+        {
+            const string token = "global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.";
+            w.Line("bool complete = reader.CurrentTokenType is " + token + "ArrayEnd" + (map ? " or " + token + "ObjectEnd;" : ";"));
+        }
+        w.Line("if (matching && frozenIndex == frozenOrder.Length" + (json ? " && complete" : "") + ")");
         w.Open();
         w.Line("value = frozen!;");
         w.Close();
         w.Line("else");
         w.Open();
-        if (builder == "staged")
+        if (json)
         {
             w.Line("if (matching)");
             w.Open();
-            Replay(w, builder, map);
+            Replay(w, builder, key, item);
             w.Close();
         }
         w.Line("var result = global::System.Collections.Frozen." + family + ".To" + family + "(" + builder + ");");
-        w.Line("if (track && frozenIndex >= 16 && frozenIndex <= 4096 && result.Count == frozenIndex)");
+        string admission = json ? "complete && frozenIndex > 0" : "frozenIndex >= 16";
+        w.Line("if (track && " + admission + " && frozenIndex <= 4096 && result.Count == frozenIndex)");
         w.Open();
-        if (builder == "staged")
-        {
-            w.Line("var firstEntry = " + builder + ".GetEnumerator();");
-            w.Line("firstEntry.MoveNext();");
-            w.Line("int hint = " + (map ? "global::System.HashCode.Combine(firstEntry.Current.Key, firstEntry.Current.Value)" :
-                "global::System.Collections.Generic.EqualityComparer<" + key + ">.Default.GetHashCode(firstEntry.Current!)") + ";");
-        }
-        else
-        {
-            w.Line("int frozenBytes = operationState.Position - frozenStart;");
-            w.Line("int hint = LuminFrozenOrder.Hint(operationState.Buffer.Slice(frozenStart, frozenBytes));");
-        }
-        w.Line(builder == "staged" ? "if (LuminFrozenOrder.Admit(result, hint))" :
-            "if (LuminFrozenOrder.Admit(result, hint, frozenIndex, frozenBytes))");
+        string input = json ? "reader" : "operationState";
+        w.Line("int frozenBytes = " + input + ".Position - frozenStart;");
+        w.Line("int hint = LuminFrozenOrder.Hint(" + input + ".Buffer.Slice(frozenStart, frozenBytes));");
+        w.Line("if (LuminFrozenOrder.Admit(result, hint, frozenIndex, frozenBytes))");
         w.Open();
         w.Line("var positions = " + runtime + "RentDictionary<" + key + ", int>(frozenIndex);");
         w.Line("try");
