@@ -47,7 +47,7 @@ public sealed class ImmutableTextMapTest
         }
     }
 
-    /// <summary>Checks the hash-map comparison threshold without changing the sorted or custom-comparer contracts.</summary>
+    /// <summary>Checks the comparison threshold for both map shapes and rejects custom comparers.</summary>
     /// <param name="count">The number of entries in the candidate map.</param>
     [Theory]
     [InlineData(7)]
@@ -68,7 +68,7 @@ public sealed class ImmutableTextMapTest
         var sorted = original.ToImmutableSortedDictionary();
         var prior = sorted;
         LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(prior), ref sorted);
-        Assert.Equal(count >= 16, ReferenceEquals(prior, sorted));
+        Assert.Equal(count >= 8, ReferenceEquals(prior, sorted));
         view = original.WithComparers(StringComparer.OrdinalIgnoreCase);
         var custom = view;
         LuminPackSerializer.Deserialize(wire, ref view);
@@ -84,6 +84,75 @@ public sealed class ImmutableTextMapTest
         Assert.NotSame(original, view);
         Assert.Equal(changed.ToArray(), view.ToArray());
         Assert.NotEqual("changed", original.Last().Value);
+    }
+
+    /// <summary>Checks small sorted candidates, late changes and lease cleanup even after partial input.</summary>
+    /// <param name="count">The number of sorted entries.</param>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(15)]
+    public void SmallSortedMapsVerifyTheSuffixBeforePublication(int count)
+    {
+        var prior = Enumerable.Range(0, count).ToImmutableSortedDictionary(i => $"key-{i:D2}", i => $"value-{i}");
+        var last = prior.Last();
+        var changed = prior.SetItem(last.Key, last.Value + "!");
+        byte[] wire = LuminPackSerializer.Serialize(changed);
+        var target = prior;
+        var expected = LuminStaging<KeyValuePair<string, string>>.Rent(count);
+        LuminStaging<KeyValuePair<string, string>>.Return(expected, count);
+        foreach (int end in new[] { sizeof(int), wire.Length / 2, wire.Length - 1 })
+        {
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, end), ref target));
+            Assert.Same(prior, target);
+            CheckLease();
+        }
+
+        string?[] entries = changed.SelectMany(pair => new string?[] { pair.Key, pair.Value }).ToArray();
+        foreach (var key in new[] { entries[0], null })
+        {
+            entries[^2] = key;
+            byte[] malformed = LuminPackSerializer.Serialize(entries);
+            WireBytes.Write<int>(malformed, count);
+            Assert.ThrowsAny<ArgumentException>(() => LuminPackSerializer.Deserialize(malformed, ref target));
+            Assert.Same(prior, target);
+            CheckLease();
+        }
+
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.NotSame(prior, target);
+        Assert.Equal(changed.ToArray(), target.ToArray());
+        Assert.Equal(last.Value, prior[last.Key]);
+        Assert.Same(last.Key, target.Last().Key);
+        CheckLease();
+
+        var same = target;
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.Same(same, target);
+        CheckLease();
+        var custom = changed.WithComparers(Comparer<string>.Default, StringComparer.OrdinalIgnoreCase);
+        target = custom;
+        LuminPackSerializer.Deserialize(wire, ref target);
+        Assert.NotSame(custom, target);
+        Assert.Same(EqualityComparer<string>.Default, target.ValueComparer);
+        CheckLease();
+
+        void CheckLease()
+        {
+            var lease = LuminStaging<KeyValuePair<string, string>>.Rent(count);
+            try
+            {
+                Assert.Same(expected, lease);
+                for (int i = 0; i < count; i++)
+                {
+                    Assert.Null(lease[i].Key);
+                    Assert.Null(lease[i].Value);
+                }
+            }
+            finally
+            {
+                LuminStaging<KeyValuePair<string, string>>.Return(lease, count);
+            }
+        }
     }
 
     /// <summary>Consumes a changed pair exactly once and preserves all prior published nodes.</summary>
@@ -188,8 +257,11 @@ public sealed class ImmutableTextMapTest
     }
 
     /// <summary>Never returns a custom destination or a sorted tree that a new culture orders differently.</summary>
-    [Fact]
-    public void ComparersAndCultureRemainPartOfConstruction()
+    /// <param name="count">The number of keys in the sorted map.</param>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(22)]
+    public void ComparersAndCultureRemainPartOfConstruction(int count)
     {
         var map = Strings();
         var custom = map.WithComparers(StringComparer.Ordinal, StringComparer.OrdinalIgnoreCase);
@@ -203,7 +275,7 @@ public sealed class ImmutableTextMapTest
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
-            var names = Enumerable.Range(0, 20).Select(i => "name" + i).Append("\u00e4").Append("z").ToArray();
+            var names = Enumerable.Range(0, count - 2).Select(i => "name" + i).Append("\u00e4").Append("z").ToArray();
             var source = names.ToImmutableSortedDictionary(text => text, text => text.Length);
             var wire = LuminPackSerializer.Serialize(source);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
