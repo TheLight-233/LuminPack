@@ -30,6 +30,8 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
         var noSeededName = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadJsonDictionaryKey")));
+        var noPropertyWrite = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.TryWriteStringKeyProperty")));
         var noTextPair = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadJsonTextProperty")));
         var noProperty = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -54,7 +56,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noPropertyWrite, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -81,6 +83,7 @@ internal static class SerializerStableStringDictionaryRegression
                 generated.Contains(".TryRefillJsonStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (expected && input != noJsonRefill) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
                 generated.Contains(".ReadJsonDictionaryKey<TLuminProfile>(", StringComparison.Ordinal) != (input != noSeededName) ||
+                generated.Contains(".TryWriteStringKeyProperty<TLuminProfile>(", StringComparison.Ordinal) != (input != noPropertyWrite) ||
                 generated.Contains(".ReadJsonTextProperty<TLuminProfile>(", StringComparison.Ordinal) != (input != noTextPair) ||
                 generated.Contains(".TryCommitStableIntegerKeys(value, entries, count)", StringComparison.Ordinal) != (input != noIntegerCommit) ||
                 generated.Contains(".TryReadIntegerPropertyName<TLuminProfile, int>", StringComparison.Ordinal) != (input != noIntegerName) ||
@@ -398,6 +401,11 @@ internal static class SerializerStableStringDictionaryRegression
                 var payloads = new Dictionary<string, PlainEntry>();
                 for (int i = 0; i < 16; ++i)
                     payloads.Add("item-" + i, new PlainEntry { Number = i, Text = "name", Values = new List<int> { i } });
+                if (LuminPackSerializer.SerializeJson(pairs) != "{\"\":null,\"caf\u00e9\":\"value\",\"\u03bb\":\"\u6771\u4eac\"}")
+                    throw new System.Exception("A string property changed dictionary order or null handling.");
+                var numbers = new Dictionary<string, int> { ["first"] = 7, ["next"] = 1234 };
+                if (LuminPackSerializer.SerializeJson(numbers) != "{\"first\":7,\"next\":1234}")
+                    throw new System.Exception("A string property changed integer framing.");
                 string jsonPayloads = LuminPackSerializer.SerializeJson(payloads);
                 for (int i = 0; i < 4; ++i)
                 {

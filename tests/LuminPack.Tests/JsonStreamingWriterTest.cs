@@ -812,6 +812,32 @@ public class JsonStreamingWriterTest
         Assert.InRange(output.MaxSizeHint, 1, 4096);
     }
 
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks that a segment callback can change the next pair but cannot replace the captured value.</summary>
+    [Fact]
+    public void DictionaryPropertiesCaptureOnePairAcrossAChunkBoundary()
+    {
+        Check<TestUtf8Length>(Encoding.UTF8, 3);
+        Check<TestUtf16Length>(Encoding.Unicode, 6);
+
+        static void Check<TOptions>(Encoding encoding, int initial) where TOptions : struct, ILuminPackOptions
+        {
+            var map = new Dictionary<string, string> { ["current"] = "original", ["next"] = "old" };
+            var output = new ChunkWriter();
+            var writer = new LuminPackJsonWriter(output, default!, initial);
+            output.OnGetMemory = () =>
+            {
+                map["current"] = "replaced";
+                map["next"] = "changed";
+            };
+            LuminPackSerializer.SerializeJson<Dictionary<string, string>, TOptions>(ref writer, in map);
+            writer.FlushToBufferWriter();
+            Assert.Equal(2, output.CommitCount);
+            Assert.Equal("{\"current\":\"original\",\"next\":\"changed\"}", encoding.GetString(output.ToArray()));
+        }
+    }
+#endif
+
     /// <summary>Verifies raw fragments and escaped property names cross chunks.</summary>
     /// <param name="encoding">The encoding used by this operation.</param>
     [Theory]

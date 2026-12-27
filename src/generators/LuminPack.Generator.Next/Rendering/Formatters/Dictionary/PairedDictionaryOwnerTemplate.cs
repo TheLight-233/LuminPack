@@ -1172,7 +1172,8 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         context.Supports("JsonIntegerPair") && context.RawPairs, utf8Only: context.Supports("PriorityQueueTraversal"),
-                        capturedPair: spec.CapturesJsonPairs, properties: properties, keyName: spec.KeyMember, valueName: spec.ValueMember);
+                        capturedPair: spec.CapturesJsonPairs, properties: properties, keyName: spec.KeyMember, valueName: spec.ValueMember,
+                        stringKeyProperty: context.Supports("JsonStringKeyProperty"));
                     bool hashTree = EmitTree("ImmutableDictionary", "CopyImmutableHashTree");
                     bool sortedTree = EmitTree("ImmutableSortedDictionary", "CopyImmutableSortedTree");
                     if ((hashTree || sortedTree) && !dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))

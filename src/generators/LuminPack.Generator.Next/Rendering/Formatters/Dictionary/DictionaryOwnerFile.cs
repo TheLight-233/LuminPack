@@ -1174,7 +1174,8 @@ internal static class DictionaryOwnerFile
                     bool properties = DictionaryJsonPropertyReader.Supports(key);
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
-                        pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, properties: properties);
+                        pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, properties: properties,
+                        stringKeyProperty: contractModel?.Supports("JsonStringKeyProperty") == true);
                     w.Line("foreach (var item in value)");
                     w.Open();
                     pairWriter.Write("item.Key", "item.Value");

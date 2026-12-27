@@ -714,18 +714,30 @@ internal static class FormatterConcurrentTraits
             HasJsonWriterOperation(compilation, "WriteIntegerEntry", int32, compilation.GetSpecialType(SpecialType.System_Int64));
     }
 
+    /// <summary>Checks the exact property overload for a captured string key and a built-in scalar value.</summary>
+    /// <param name="compilation">The consuming compilation and its runtime references.</param>
+    /// <param name="value">The closed dictionary value type.</param>
+    /// <returns>Whether the generated formatter can try one bounded property write.</returns>
+    internal static bool HasJsonStringKeyProperty(Compilation compilation, ITypeSymbol value) =>
+        value.SpecialType is SpecialType.System_String or SpecialType.System_Int32 &&
+        HasJsonWriterOperation(compilation, "TryWriteStringKeyProperty", compilation.GetSpecialType(SpecialType.System_String), value,
+            SpecialType.System_Boolean);
+
     /// <summary>Checks a profile-specialized JSON writer overload with two by-value operands.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <param name="name">The operation name.</param>
     /// <param name="first">The first operand's type.</param>
     /// <param name="second">The second operand's type.</param>
+    /// <param name="result">The expected by-value return type.</param>
     /// <returns>Whether the public operation has the expected signature.</returns>
-    private static bool HasJsonWriterOperation(Compilation compilation, string name, ITypeSymbol first, ITypeSymbol second)
+    private static bool HasJsonWriterOperation(Compilation compilation, string name, ITypeSymbol first, ITypeSymbol second,
+        SpecialType result = SpecialType.System_Void)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter");
         return options != null && writer?.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
-            !method.IsStatic && method.Arity == 1 && method.ReturnsVoid && method.DeclaredAccessibility == Accessibility.Public &&
+            !method.IsStatic && method.Arity == 1 && method.ReturnType.SpecialType == result && !method.ReturnsByRef &&
+            !method.ReturnsByRefReadonly && method.DeclaredAccessibility == Accessibility.Public &&
             method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
             method.TypeParameters[0].ConstraintTypes.Length == 1 &&
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&

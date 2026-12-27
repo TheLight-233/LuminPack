@@ -16,6 +16,7 @@ internal sealed class DictionaryJsonPairWriter
     private readonly string _keyName;
     private readonly string _valueName;
     private readonly bool _properties;
+    private readonly bool _stringKeyProperty;
 
     /// <summary>Captures the compiled key and value operations.</summary>
     /// <param name="writer">The generated source writer.</param>
@@ -29,8 +30,10 @@ internal sealed class DictionaryJsonPairWriter
     /// <param name="keyName">The entry key or element property.</param>
     /// <param name="valueName">The entry value or priority property.</param>
     /// <param name="properties">Whether each key names an object property.</param>
+    /// <param name="stringKeyProperty">Whether Core can combine the already captured string key and scalar value.</param>
     internal DictionaryJsonPairWriter(CodeWriter writer, string keyOwner, string valueOwner, string keyType, string valueType, bool integer,
-        bool utf8Only = false, bool capturedPair = false, bool properties = false, string keyName = "Key", string valueName = "Value")
+        bool utf8Only = false, bool capturedPair = false, bool properties = false, string keyName = "Key", string valueName = "Value",
+        bool stringKeyProperty = false)
     {
         _writer = writer;
         _keyOwner = keyOwner;
@@ -38,6 +41,7 @@ internal sealed class DictionaryJsonPairWriter
         _keyType = keyType;
         _valueType = valueType;
         _properties = properties;
+        _stringKeyProperty = stringKeyProperty && keyType == "string" && valueType is "int" or "string";
         _integer = integer && GenericFormatterReuse.Real(keyType) == "int" &&
             (GenericFormatterReuse.Real(valueType) is "int" or "long");
         _utf8Only = utf8Only;
@@ -60,6 +64,11 @@ internal sealed class DictionaryJsonPairWriter
         var w = _writer;
         if (_properties)
         {
+            if (_stringKeyProperty)
+            {
+                w.Line("if (!writer.TryWriteStringKeyProperty<TLuminProfile>(" + key + ", " + value + "))");
+                w.Open();
+            }
             if (_keyType == "string")
                 w.Line("writer.WritePropertyName<TLuminProfile>(" + key + ");");
             else
@@ -77,6 +86,8 @@ internal sealed class DictionaryJsonPairWriter
             w.Line(_valueOwner + ".Write<TLuminProfile>(ref writer, propertyValue);");
             if (!UsesScalarSeparator(_valueType))
                 w.Line("writer.SetFirstElement(false);");
+            if (_stringKeyProperty)
+                w.Close();
             return;
         }
         w.Line("writer.WriteObjectStart<TLuminProfile>();");

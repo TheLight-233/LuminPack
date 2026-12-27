@@ -249,6 +249,8 @@ internal static class FormatterCapabilities
             "System.Collections.Concurrent.ConcurrentDictionary";
         if (propertyMap && named.TypeArguments[0].SpecialType == SpecialType.System_String)
         {
+            if (FormatterConcurrentTraits.HasJsonStringKeyProperty(compilation, named.TypeArguments[1]))
+                result.Add("JsonStringKeyProperty");
             if (FormatterConcurrentTraits.HasJsonDictionaryProperty(compilation, pair: false))
                 result.Add("JsonDictionaryKey");
             if (named.TypeArguments[1].SpecialType == SpecialType.System_String &&
