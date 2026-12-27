@@ -444,22 +444,30 @@ internal static class UnionEmitter
     /// <param name="fixedReads">The fixed case read plans.</param>
     /// <param name="collectionSlot">Whether to publish into a collection slot after each element.</param>
     /// <param name="cursorExit">The completion path for checked blocks and nulls in a mixed collection.</param>
+    /// <param name="directSlot">Whether the entire nonempty run consists of checked fixed class blocks.</param>
     private static void ReusedElementRead(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads, bool collectionSlot,
-        string cursorExit = null)
+        string cursorExit = null, bool directSlot = false)
     {
         string target = collectionSlot ? "slot" : "value";
         string exit = collectionSlot ? "goto elementComplete;" : "return;";
         Reject(model, w);
         ReadTag(model, w, "reader");
+        if (directSlot)
+        {
+            w.Line("if (tag == 0u) { slot = default; goto elementComplete; }");
+            w.Line("var existing = slot;");
+        }
         w.Blank();
         var blocks = SharedBlocks.Plan(fixedReads, "readBlock");
         blocks.Declare(model, w, reuse: true);
-        w.Line("switch (tag)");
+        // Use a byte-sized switch key on large fixed loops so range comparisons can use small immediates.
+        // Each guarded arm still tests the full wire hash, even when several cases share the low byte.
+        w.Line(directSlot ? "switch (tag & 255u)" : "switch (tag)");
         w.Open();
         cursorExit ??= exit;
-        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit, cursorExit, collectionSlot);
+        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit, cursorExit, collectionSlot, directSlot);
         w.Close();
-        blocks.Emit(w, "reader", reuse: true, target, cursorExit);
+        blocks.Emit(w, "reader", reuse: true, target, cursorExit, retained: directSlot);
     }
 
     /// <summary>Seeds a class payload only when the current instance has the exact case type.</summary>
@@ -473,6 +481,29 @@ internal static class UnionEmitter
             ? "((object?)" + target + " as " + item.Type + ")!;"
             : w.A("LuminPackMarshal") + ".AsExact<" + item.Type + ">(" + target + ")!;";
 
+    /// <summary>Reads directly into a retained exact case before entering the replacement path.</summary>
+    /// <param name="w">The collection source writer.</param>
+    /// <param name="item">The case selected by its full name hash.</param>
+    /// <param name="block">The complete checked run of writable fields.</param>
+    /// <param name="blocks">All grouped block widths of this switch.</param>
+    /// <param name="member">The local that seeds the original read on a mismatch or failed field proof.</param>
+    private static void ReadExactSlot(CodeWriter w, UnionRenderCase item, BinaryEmitter.CheckedUnionBlock block, SharedBlocks blocks, string member)
+    {
+        var fields = item.Model.Members;
+        w.Line(item.Type + " " + member + ";");
+        w.Line("if (existing is not null && ((object)existing).GetType() == typeof(" + item.Type + "))");
+        w.Open();
+        w.Line(member + " = " + w.A("Unsafe") + ".As<" + item.Type + ">(existing);");
+        w.Line("if (" + BinaryEmitter.Proof(w, fields, 0, fields.Length - 1, member, readOnly: false, coreLayout: true) + ")");
+        w.Open();
+        string target = BinaryEmitter.Bytes(w, block.First, member, readOnly: false);
+        blocks.ReadRetained(w, block.Width, target);
+        w.Close();
+        w.Close();
+        // Preserve the original construction and field-wise fallback, including reuse when the proof fails.
+        w.Line("else " + member + " = default!;");
+    }
+
     /// <summary>Emits the marked case switch of a read root, fresh or seeded from an existing instance.</summary>
     /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
@@ -484,14 +515,20 @@ internal static class UnionEmitter
     /// <param name="exit">The statement that leaves a completed case.</param>
     /// <param name="cursorExit">The completion path for checked blocks and nulls in a mixed collection.</param>
     /// <param name="collectionSlot">Whether an unchanged class reference can skip a slot write barrier.</param>
+    /// <param name="directSlot">Whether a zero tag already cleared its slot and a reused case can read in place.</param>
     private static void ReadArms(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads,
-        SharedBlocks blocks, bool reuse, string reader, string target, string exit, string cursorExit, bool collectionSlot = false)
+        SharedBlocks blocks, bool reuse, string reader, string target, string exit, string cursorExit, bool collectionSlot = false,
+        bool directSlot = false)
     {
         int instances = 0, cursors = 0;
         for (int member = 0; member < model.UnionCases.Length; member++)
         {
             var item = model.UnionCases[member];
-            w.Line("case " + NameHash(item) + ":");
+            string hash = NameHash(item);
+            string key = reuse && directSlot
+                ? (item.NameHash & 255u).ToString(CultureInfo.InvariantCulture) + "u when tag == " + hash
+                : hash;
+            w.Line("case " + key + ":");
             w.Open();
             if (item.OwnEntry)
             {
@@ -518,10 +555,13 @@ internal static class UnionEmitter
                 w.Blank();
                 continue;
             }
-            w.Line(item.Type + " member" + Number(member) + " = " + (reuse
-                ? ReuseClassCase(model, w, item, target)
-                : "default !;"));
             var fixedRead = fixedReads[member];
+            if (reuse && directSlot && fixedRead.SharedBlock is { } exactBlock)
+                ReadExactSlot(w, item, exactBlock, blocks, "member" + Number(member));
+            else
+                w.Line(item.Type + " member" + Number(member) + " = " + (reuse
+                    ? ReuseClassCase(model, w, item, target)
+                    : "default !;"));
             var lines = fixedRead.Lines;
             int instance = lines.Count != 0 && lines[0].StartsWith("var instance = ", StringComparison.Ordinal) ? instances++ : -1;
             var body = RenameLocals(lines, member, instance, ref cursors, reader);
@@ -541,7 +581,8 @@ internal static class UnionEmitter
         }
         w.Line("default:");
         w.Open();
-        w.Line("if (tag == 0u) { " + target + " = default; " + cursorExit + " }");
+        if (!directSlot)
+            w.Line("if (tag == 0u) { " + target + " = default; " + cursorExit + " }");
         if (model.Registration)
         {
             w.Line("if (tag == uint.MaxValue)");
@@ -556,7 +597,7 @@ internal static class UnionEmitter
                 w.Line(target + " = ReadRegisteredCase(ref registeredState);");
                 w.Line("registeredState.CopyTo(ref " + reader + ");");
                 w.Line("registeredState.CopyTo(ref state);");
-                w.Line("continue;");
+                w.Line(directSlot ? "goto elementComplete;" : "continue;");
             }
             else
             {
@@ -600,13 +641,17 @@ internal static class UnionEmitter
     /// <param name="label">The label every arm jumps to after assigning the element.</param>
     /// <param name="reader">The reader local.</param>
     /// <param name="fixedReads">The fixed read plans when another traversal of this owner also needs them.</param>
+    /// <param name="listSlot">The current position of a fresh list, or null outside a list loop.</param>
     /// <remarks>This is the original fresh Union loop: a collection reading into a new storage array expands the dispatch per
     /// element instead of calling the root's read entry.</remarks>
     internal static void FreshElementRead(PayloadRenderModel model, CodeWriter w, string target, string label, string reader = "reader",
-        BinaryEmitter.UnionCaseRead[] fixedReads = null)
+        BinaryEmitter.UnionCaseRead[] fixedReads = null, string listSlot = null)
     {
         Reject(model, w);
         ReadTag(model, w, reader);
+        // Clear even a fresh slot. A registered reader may already have observed the list.
+        if (listSlot != null)
+            w.Line("if (tag == 0u) { " + listSlot + " = default; continue; }");
         w.Blank();
         fixedReads ??= PlanFixedReads(model, w);
         var blocks = SharedBlocks.Plan(fixedReads, label + "Block");
@@ -615,7 +660,7 @@ internal static class UnionEmitter
         w.Line("switch (tag)");
         w.Open();
         string exit = "goto " + label + ";";
-        ReadArms(model, w, fixedReads, blocks, false, reader, target, exit, exit);
+        ReadArms(model, w, fixedReads, blocks, false, reader, target, exit, exit, directSlot: listSlot != null);
         w.Close();
         blocks.Emit(w, reader, reuse: false, target, exit);
     }
@@ -626,6 +671,9 @@ internal static class UnionEmitter
     /// <param name="fixedReads">The case plans shared with the fresh loop when present.</param>
     internal static void ReadContiguousSlots(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads)
     {
+        bool allFixed = fixedReads.All(static read => read.SharedBlock.HasValue);
+        // Expand the separate exact-case path only for larger switches, where it shortens the common case.
+        bool directSlot = allFixed && model.Net8 && !model.Unity && model.UnionCases.Length >= 8;
         w.Line("if (length != 0) ReadExistingItems(ref reader, items);");
         w.Line(w.MethodImpl("NoInlining"));
         w.Line("static void ReadExistingItems(ref " + w.A("LuminPackReader") + " state, global::System.Span<" + model.GlobalName + "> slots)");
@@ -633,12 +681,19 @@ internal static class UnionEmitter
         // Start with one isolated reader. Each successful element publishes its state before the next tag.
         w.Line(w.A("LuminPackReader") + " reader = default;");
         w.Line("state.CopyTo(ref reader);");
-        w.Line("foreach (ref var slot in slots)");
+        if (directSlot)
+        {
+            // The caller excludes empty spans. Keep both byrefs inside the slots across allocating cases.
+            w.Line("ref var slot = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(slots);");
+            w.Line("ref var lastSlot = ref " + w.A("Unsafe") + ".Add(ref slot, slots.Length - 1);");
+            w.Line("for (;;)");
+        }
+        else
+            w.Line("foreach (ref var slot in slots)");
         w.Open();
         // In a mixed switch choose the publication at generation time, before equal-width cases share a block.
-        bool allFixed = fixedReads.All(static read => read.SharedBlock.HasValue);
         bool mixed = !allFixed && fixedReads.Any(static read => read.SharedBlock.HasValue);
-        ReusedElementRead(model, w, fixedReads, collectionSlot: true, mixed ? "goto cursorComplete;" : null);
+        ReusedElementRead(model, w, fixedReads, collectionSlot: true, mixed ? "goto cursorComplete;" : null, directSlot);
         if (mixed)
         {
             w.Line("cursorComplete:");
@@ -646,11 +701,16 @@ internal static class UnionEmitter
             w.Line("continue;");
         }
         w.Line("elementComplete:");
-        // The registered path has already published its whole state and continued the loop.
+        // A registered path has already published the whole state, including its cursor.
         if (allFixed)
             w.Line("state.Cursor = ref reader.Cursor;");
         else
             w.Line("reader.CopyTo(ref state);");
+        if (directSlot)
+        {
+            w.Line("if (" + w.A("Unsafe") + ".AreSame(ref slot, ref lastSlot)) break;");
+            w.Line("slot = ref " + w.A("Unsafe") + ".Add(ref slot, 1);");
+        }
         w.Close();
         w.Close();
     }
@@ -736,19 +796,45 @@ internal static class UnionEmitter
             return result;
         }
 
+        /// <summary>Reads a retained block without publishing a new reference to the slot.</summary>
+        /// <param name="w">The collection writer.</param>
+        /// <param name="width">The checked width of the complete case.</param>
+        /// <param name="target">The first writable byte of the retained case.</param>
+        internal void ReadRetained(CodeWriter w, string width, string target)
+        {
+            int index = _widths.IndexOf(width);
+            if (index < 0)
+            {
+                w.Line("reader.Read(ref " + target + ", " + width + ");");
+                w.Line("goto elementComplete;");
+                return;
+            }
+            w.Line(_prefix + "Target = ref " + target + ";");
+            w.Line("goto " + Label(index) + "Retained;");
+        }
+
         /// <summary>Emits each shared checked block read after the switch.</summary>
         /// <param name="w">The source writer.</param>
         /// <param name="reader">The reader local.</param>
         /// <param name="reuse">Whether the switch reuses the existing destination.</param>
         /// <param name="target">The destination the cases publish.</param>
         /// <param name="exit">The statement that leaves a completed case.</param>
-        internal void Emit(CodeWriter w, string reader, bool reuse, string target, string exit)
+        /// <param name="retained">Whether an exact retained case can complete without a reference store.</param>
+        internal void Emit(CodeWriter w, string reader, bool reuse, string target, string exit, bool retained = false)
         {
             for (int index = 0; index < _widths.Count; index++)
             {
+                string transfer = reader + ".Read(ref " + _prefix + "Target, " + _widths[index] + ");";
+                if (retained)
+                {
+                    w.Blank();
+                    w.Line(Label(index) + "Retained:");
+                    w.Line(transfer);
+                    w.Line(exit);
+                }
                 w.Blank();
                 w.Line(Label(index) + ":");
-                w.Line(reader + ".Read(ref " + _prefix + "Target, " + _widths[index] + ");");
+                w.Line(transfer);
                 if (reuse)
                     w.Line("if (!global::System.Object.ReferenceEquals(" + target + ", " + _prefix + "Owner)) " + target + " = " + _prefix + "Owner;");
                 w.Line(exit);

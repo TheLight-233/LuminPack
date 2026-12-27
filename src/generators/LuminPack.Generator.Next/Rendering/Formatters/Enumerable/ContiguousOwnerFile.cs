@@ -397,9 +397,10 @@ internal static class ContiguousOwnerFile
                 w.Line("do");
                 w.Open();
                 w.Line(element.Type + " item = default!;");
-                UnionEmitter.FreshElementRead(freshUnion, w, "item", "freshEnd", fixedReads: fixedUnionReads);
+                string listSlot = Unsafe + ".Add(ref first, (nint)(uint)i)";
+                UnionEmitter.FreshElementRead(freshUnion, w, "item", "freshEnd", fixedReads: fixedUnionReads, listSlot: listSlot);
                 w.Line("freshEnd:");
-                w.Line(Unsafe + ".Add(ref first, (nint)(uint)i) = item;");
+                w.Line(listSlot + " = item;");
                 w.Close();
                 w.Line("while (++i < freshLength);");
                 w.Close();

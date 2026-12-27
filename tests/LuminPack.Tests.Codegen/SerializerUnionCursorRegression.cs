@@ -192,8 +192,19 @@ internal static class SerializerUnionCursorRegression
             [LuminPackable] public sealed partial class Label : TextRoot { public int Id; }
             [LuminPackable] public sealed partial class Note : TextRoot { public string Detail; }
             public sealed class Extra : TextRoot { public int Code; }
-            [LuminPackable, LuminPackUnion(1, typeof(Point)), LuminPackUnion(2, typeof(Vector))]
+            // Exercise the larger fixed slot loop with an unsealed case and two different payload widths.
+            [LuminPackable, LuminPackUnion(1, typeof(Point)), LuminPackUnion(2, typeof(Vector)),
+             LuminPackUnion(3, typeof(Angle)), LuminPackUnion(4, typeof(Diamond)), LuminPackUnion(5, typeof(Disk)),
+             LuminPackUnion(6, typeof(Plane)), LuminPackUnion(7, typeof(Ray)), LuminPackUnion(8, typeof(Line))]
             public partial interface IShape { }
+            [LuminPackable] public partial class Angle : IShape { public int X, Y; }
+            public sealed class DerivedAngle : Angle { }
+            // Diamond and Line have the same low hash byte (71) and different field widths.
+            [LuminPackable] public sealed partial class Diamond : IShape { public int X, Y; }
+            [LuminPackable] public sealed partial class Disk : IShape { public int X, Y; }
+            [LuminPackable] public sealed partial class Plane : IShape { public int X, Y; }
+            [LuminPackable] public sealed partial class Ray : IShape { public int X, Y; }
+            [LuminPackable] public sealed partial class Line : IShape { public long X, Y; }
             [LuminPackable] public sealed partial class Point : IShape { public int X, Y; }
             [LuminPackable] public sealed partial class Vector : IShape { public int X, Y; }
             [LuminPackable, LuminPackUnion(1, typeof(Box)), LuminPackUnion(2, typeof(Size)),
@@ -248,6 +259,7 @@ internal static class SerializerUnionCursorRegression
                 public static void Check()
                 {
                     CheckFixedSlots();
+                    CheckFixedTags();
                     CheckMixedSlots();
                     CheckDrawingLimits();
                     CheckUnionWindows();
@@ -541,6 +553,39 @@ internal static class SerializerUnionCursorRegression
                     }
                 }
 
+                private static void CheckFixedTags()
+                {
+                    IShape[] values = [new Angle { Y = 7 }, null, new Line { X = 23 }, new Diamond { Y = 13 }];
+                    byte[] wire = LuminPackSerializer.Serialize(values);
+                    List<IShape> fresh = null;
+                    LuminPackSerializer.Deserialize(wire, ref fresh);
+                    if (fresh.Count != 4 || fresh[0] is not Angle { Y: 7 } || fresh[1] != null ||
+                        fresh[2] is not Line { X: 23 } || fresh[3] is not Diamond { Y: 13 })
+                        throw new Exception("A fresh null slot changed fixed Union list order.");
+
+                    var derived = new DerivedAngle();
+                    var tail = new Line();
+                    var diamond = new Diamond();
+                    IShape[] slots = [derived, derived, tail, diamond];
+                    LuminPackSerializer.Deserialize(wire, ref slots);
+                    if (slots[0]?.GetType() != typeof(Angle) || ((Angle)slots[0]).Y != 7 || derived.Y != 0 ||
+                        slots[1] != null || !ReferenceEquals(slots[2], tail) || tail.X != 23 ||
+                        !ReferenceEquals(slots[3], diamond) || diamond.Y != 13)
+                        throw new Exception("A fixed Union array lost exact case selection, null framing or retained identity.");
+
+                    // Corrupt only the high bits of the hash and leave a complete body in the input.
+                    wire[sizeof(int) + 3] ^= 0x80;
+                    var retained = new Angle { Y = 42 };
+                    slots[0] = retained;
+                    ReadOnlySpan<byte> input = wire;
+                    var reader = new LuminPackReader(ref input);
+                    bool failed = false;
+                    try { LuminPackSerializer.Deserialize(ref reader, ref slots); }
+                    catch (FormatException) { failed = true; }
+                    if (!failed || reader.Position != sizeof(int) || !ReferenceEquals(slots[0], retained) || retained.Y != 42)
+                        throw new Exception("A fixed Union array accepted an unknown hash or published a failed slot.");
+                }
+
                 private static void CheckFixedSlots()
                 {
                     var first = new Point();
@@ -657,6 +702,10 @@ internal static class SerializerUnionCursorRegression
             cases.Single(method => method.ToString().Contains("StyleRangeWriter.WriteWithPrefix", StringComparison.Ordinal))
                 .AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal),
             "Only a single trailing reference should share the wide Union dispatcher's frame.");
+        Require(generated.Contains("AreSame(ref slot, ref lastSlot)", StringComparison.Ordinal) &&
+            generated.Contains("case 71u when tag == ", StringComparison.Ordinal) &&
+            generated.Contains("((object)existing).GetType()", StringComparison.Ordinal),
+            "The fixed Union slot loop must use in-bounds references, complete hashes and exact runtime types.");
         Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
             generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
             "A reused fixed Union list must publish its checked cursor after each successful slot.");
