@@ -958,6 +958,29 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[1].Type.SpecialType == SpecialType.System_Int32);
     }
 
+    /// <summary>Checks that the referenced runtime can publish an unchanged JSON string stack.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="stack">The exact closed concurrent stack of strings.</param>
+    /// <returns>Whether the reader accepts the original snapshot and reports the additional matched count.</returns>
+    internal static bool HasJsonStackTail(Compilation compilation, INamedTypeSymbol stack)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var traversal = owner?.GetTypeMembers("ConcurrentStackTraversal", 1).SingleOrDefault()?.Construct(stack.TypeArguments[0]);
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && traversal != null &&
+            reader != null && options != null && owner.GetMembers("TryReadConcurrentStackTail").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, Parameters.Length: 5,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, stack) &&
+                method.Parameters[2].RefKind == RefKind.In && SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, traversal) &&
+                method.Parameters[3] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String } &&
+                method.Parameters[4] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Int32 });
+    }
+
     /// <summary>Checks the profile, item type constraint and exact parameters of a concurrent JSON writer.</summary>
     /// <param name="compilation">The consumer's runtime references.</param>
     /// <param name="collection">The closed sequence or string-keyed concurrent dictionary.</param>

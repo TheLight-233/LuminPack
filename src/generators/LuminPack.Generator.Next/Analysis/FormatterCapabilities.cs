@@ -1117,6 +1117,15 @@ internal static class FormatterCapabilities
             result.Add("BinaryStringPairCursor");
         if (definition.StartsWith("System.Collections.Concurrent.Concurrent", StringComparison.Ordinal) && FormatterConcurrentTraits.Available(compilation, named.Name, named.Arity))
             result.Add("ConcurrentTraversal");
+        if (modern && !unity && definition == "System.Collections.Concurrent.ConcurrentStack" &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String && result.Contains("StageConcurrentStack"))
+        {
+            var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(named.TypeArguments[0]);
+            if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span))
+                result.Add("ReadFreshJsonStringArray");
+            if (result.Contains("ConcurrentTraversal") && FormatterConcurrentTraits.HasJsonStackTail(compilation, named))
+                result.Add("ReadConcurrentStackTail");
+        }
         if (modern && !unity && result.Contains("ConcurrentTraversal") &&
             (definition == "System.Collections.Concurrent.ConcurrentDictionary" && result.Contains("JsonStringKeyProperty") ||
              definition == "System.Collections.Concurrent.ConcurrentStack" &&

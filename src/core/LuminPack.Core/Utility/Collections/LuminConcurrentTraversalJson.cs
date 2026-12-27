@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -12,6 +13,67 @@ namespace LuminPack.Code;
 
 public static partial class LuminPackCollectionAccess
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Completes a single string or matches the remaining stack strings after the owner has read the top.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The reader immediately after the first string.</param>
+    /// <param name="stack">The new or cleared destination.</param>
+    /// <param name="snapshot">The original traversal, still positioned before the retained top.</param>
+    /// <param name="first">The string decoded for the first element.</param>
+    /// <param name="matched">The number of additional verified strings consumed, including on a partial match.</param>
+    /// <returns>Whether the closing bracket was consumed and the complete chain was published.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryReadConcurrentStackTail<TOptions>(scoped ref LuminPackJsonReader reader,
+        ConcurrentStack<string> stack, scoped in ConcurrentStackTraversal<string> snapshot, string first, out int matched)
+        where TOptions : struct, ILuminPackOptions
+    {
+        matched = 0;
+        if (!LuminPackJsonReader.CanStageCollection<TOptions>(includeTokens: true))
+            return false;
+        var tail = snapshot;
+        bool retain = snapshot.CapturedHead is not null && stack.GetType() == typeof(ConcurrentStack<string>) &&
+            tail.MoveNext() && ReferenceEquals(tail.Current, first) && ConcurrentStackChain<string>.Factory is not null;
+        if (!reader.TryMatchConcurrentStackTail<TOptions>(retain ? tail : default, out matched))
+            return false;
+
+        // Preserve both successful clears. Only an unchanged, complete chain can be published again.
+        stack.Clear();
+        if (retain)
+            PublishMatchingStack(stack, in snapshot, matched + 1);
+        else
+            stack.Push(first);
+        return true;
+    }
+
+    /// <summary>Publishes an immutable chain over an empty head or pushes a separate chain above a competing writer.</summary>
+    /// <param name="stack">The verified stack immediately after the second clear.</param>
+    /// <param name="snapshot">The original complete chain on the verified layout.</param>
+    /// <param name="count">The exact number of matched strings including the first one.</param>
+    internal static void PublishMatchingStack(ConcurrentStack<string> stack, scoped in ConcurrentStackTraversal<string> snapshot, int count)
+    {
+        ref object? head = ref LuminFieldLayout.Field<object?>(stack, ConcurrentStackStorage<string>.Head);
+        if (Interlocked.CompareExchange(ref head, snapshot.CapturedHead, null) is null)
+            return;
+
+        // Never link the old bottom to the new head. Live enumerators can still observe every captured link.
+        var items = ArrayPool<string>.Shared.Rent(count);
+        try
+        {
+            var prior = snapshot;
+            for (int i = count; i > 0; i--)
+            {
+                prior.MoveNext();
+                items[i - 1] = prior.Current;
+            }
+            PushConcurrentStackRange(stack, items, count);
+        }
+        finally
+        {
+            ArrayPool<string>.Shared.Return(items, clearArray: true);
+        }
+    }
+#endif
+
     /// <summary>Writes the scalar items of a single captured stack chain in top-first order.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <typeparam name="T">The closed scalar element type.</typeparam>

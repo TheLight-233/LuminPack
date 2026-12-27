@@ -1192,7 +1192,9 @@ internal static class EnumerableOwnerTemplate
                     if (spec.ConcurrentStackStaging && context.Supports("StageConcurrentStack"))
                     {
                         ConcurrentStackJsonReader.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: true,
-                            seedText: context.Text && context.Supports("ConcurrentTraversal"));
+                            seedText: context.Text && context.Supports("ConcurrentTraversal"),
+                            matchTail: context.Text && context.Supports("ReadConcurrentStackTail"),
+                            freshRun: context.Text && context.Supports("ReadFreshJsonStringArray"));
                         w.Close();
                         w.Blank();
                         break;

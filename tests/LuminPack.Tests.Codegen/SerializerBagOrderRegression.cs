@@ -25,6 +25,8 @@ internal static class SerializerBagOrderRegression
         const string Top = "WriteConcurrentStackTopFirst";
         const string StackRecord = "TryAllocateStackRecord";
         const string Traverse = "EnumerateConcurrentStack";
+        const string MatchTail = "TryReadConcurrentStackTail";
+        const string FreshRun = "ReadFreshStringRun";
         const string StackJson = "TryWriteConcurrentStackJson";
         const string MapJson = "TryWriteConcurrentDictionaryJson";
         const string MapTraversal = "EnumerateConcurrentDictionary";
@@ -42,8 +44,8 @@ internal static class SerializerBagOrderRegression
         string[] helpers = [Raw, Lease, Capture, Root, Append, Top, Traverse, Push, ReadRange, Seed, Publish, Record, Fresh, StackRecord];
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
-        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore, StackJson], [Lease, Traverse, scalar[1], queue[1], Stage, MapTraversal], [Root, Push, scalar[2], Strings, MapJson],
-            [Append, Seed, ReadRange, scalar[3], StringElement, Property], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement, StackJson, MapTraversal, MapJson, Property], []];
+        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore, StackJson, MatchTail], [Lease, Traverse, scalar[1], queue[1], Stage, MapTraversal], [Root, Push, scalar[2], Strings, MapJson, FreshRun],
+            [Append, Seed, ReadRange, scalar[3], StringElement, Property], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement, StackJson, MapTraversal, MapJson, Property, MatchTail, FreshRun], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -66,6 +68,13 @@ internal static class SerializerBagOrderRegression
                     throw new InvalidOperationException("Stale concurrent order capability in " + mode);
                 string all = string.Join("\n", generated);
                 bool snapshots = !missing.Contains(Lease) && !missing.Contains(Capture);
+                bool stackReader = !missing.Contains(Traverse) && !missing.Contains(Publish) && !missing.Contains(MatchTail);
+                if (all.Contains("." + MatchTail + "<TLuminProfile>(", StringComparison.Ordinal) != stackReader)
+                    throw new InvalidOperationException("Incorrect concurrent stack JSON reader in " + mode);
+                bool freshStrings = !missing.Contains(Publish) && !missing.Contains(FreshRun);
+                if (all.Contains(".ReadFreshStringRun<TLuminProfile>(new Bcl.Span<string>(items, count, items.Length - count))",
+                        StringComparison.Ordinal) != freshStrings)
+                    throw new InvalidOperationException("Incorrect concurrent stack string staging in " + mode);
                 bool stackWriter = !missing.Contains(Traverse) && !missing.Contains(StackJson);
                 bool mapWriter = !missing.Contains(MapTraversal) && !missing.Contains(MapJson) && !missing.Contains(Property);
                 if (all.Contains("." + StackJson + "<TLuminProfile, int>", StringComparison.Ordinal) != stackWriter ||

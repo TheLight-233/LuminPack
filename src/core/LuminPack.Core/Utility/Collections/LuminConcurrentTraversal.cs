@@ -187,6 +187,11 @@ public static partial class LuminPackCollectionAccess
         /// <summary>Gets the captured current value.</summary>
         public T Current { get; private set; }
 
+#if NET10_0_OR_GREATER
+        /// <summary>Gets the immutable remaining chain, or null for an empty or public traversal.</summary>
+        internal readonly object? CapturedHead => _next;
+#endif
+
         /// <summary>Acquires the head with the same ordering as the public enumerator.</summary>
         /// <param name="stack">The source stack.</param>
         internal ConcurrentStackTraversal(ConcurrentStack<T> stack)
