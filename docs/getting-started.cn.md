@@ -127,7 +127,7 @@ byte[] packed = LuminCompressor.Compress(bytes);
 byte[] unpacked = LuminCompressor.Decompress(packed);
 ```
 
-编解码器采用带紧凑长度扩展的 `LUM2` 帧。缓冲区容量、帧编码和验证规则参见[压缩](compression.cn.md)。
+默认写入 LUM3 Turbo，传入 `LuminCompression.Lum2` 可写入 LUM2。读取端自动识别两种帧。缓冲区容量、帧编码和验证规则参见[压缩](compression.cn.md)。
 
 ## 下一步
 

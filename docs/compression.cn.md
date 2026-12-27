@@ -2,7 +2,7 @@
 
 [English](compression.md)
 
-`LuminPack.Utility.LuminCompressor` 用于压缩字节跨度。`[LuminPackCompress]` 对非托管数组成员使用相同的编解码器。压缩功能独立于二进制和 JSON 序列化器。
+`LuminPack.Utility.LuminCompressor` 用于压缩字节跨度。`[LuminPackCompress]` 对非托管数组成员使用相同的编解码器。压缩功能独立于二进制和 JSON 序列化器。 默认写入 LUM3 Turbo，读取时自动识别 LUM2 和 LUM3。
 
 ```csharp
 byte[] compressed = LuminCompressor.Compress(input);
@@ -17,13 +17,38 @@ LuminCompressor.Decompress(storage.AsSpan(0, written), output);
 
 跨度重载使用调用者提供且互不重叠的输入和输出。即使实际结果较小，压缩目标也必须满足完整的最大容量要求。解压目标必须容纳声明的输出长度，返回值是实际写入字节数。`LuminBufferWriter` 重载允许输入和输出为同一个 writer：先暂存结果，再替换原内容。
 
-`GetMaxCompressedSize(0)` 返回 8。非空输入的容量上界为 `8 + length + (length >> 7) + 16`；负数及超过 2,130,836,464 的长度会抛出 `ArgumentOutOfRangeException`。该上界覆盖字面量扩展和序列开销，包括不可压缩数据。
+LUM3 的最大输出长度为 `length + 9`，空输入也有九字节帧头。支持的最大输入长度为 2,147,483,638 字节。独立写入可指定配置，计算容量和写入时应使用同一个值。
 
-C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同的帧格式。调用 `max_compressed_size(input.size())` 分配目标缓冲区，再按 `compress(input, destination)` 返回的字节数截取压缩帧。`decompressed_size(frame)` 给出 `decompress(frame, destination)` 所需的目标容量。输入和输出是调用方提供且互不重叠的跨度。解码损坏的帧时，目标缓冲区可能保留已解码的前缀。
+```csharp
+var profile = LuminCompression.Lum2;
+byte[] buffer = new byte[LuminCompressor.GetMaxCompressedSize(input.Length, profile)];
+int count = LuminCompressor.Compress(input, buffer, profile);
+byte[] decoded = LuminCompressor.Decompress(buffer.AsSpan(0, count));
+```
 
-## 帧格式
+`Turbo` 对大型输入使用七字节哈希和紧凑长度平面。`Fast` 跳过分块熵编码，`Balanced` 也对有收益的命令平面使用前缀码，`Compact` 增加匹配探测次数并降低熵编码门槛。这四种配置共用 LUM3 解码器。`Lum2` 选择独立的 LUM2 写入器。它的空帧为 8 字节，非空容量上界为 `8 + length + (length >> 7) + 16`，最大输入长度为 2,130,836,464 字节。
 
-所有多字节定长整数采用小端序。帧以 ASCII `LUM2` 和非负 `Int32` 原始长度开头。空输入仅包含这八字节头部。解码器仅接受 `LUM2` 标识。
+C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同的帧格式。调用 `max_compressed_size(input.size())` 分配目标缓冲区，再按 `compress(input, destination)` 返回的字节数截取压缩帧。`decompressed_size(frame)` 给出 `decompress(frame, destination)` 所需的目标容量。输入和输出是调用方提供且互不重叠的跨度。解码损坏的帧时，目标缓冲区可能保留已解码的前缀。 显式写入 LUM2 时配套使用 `max_compressed_size_lum2` 与 `compress_lum2`。
+
+## LUM3 帧格式
+
+定长整数采用小端序。头部依次为 ASCII `LUM3`、非负的原始字节数（Int32）和一字节模式。模式 0 原样存储，帧体长度必须等于原始字节数。其余模式的帧体必须更短且非空。模式 1 至少要求 32 字节的原始输入，其他压缩模式至少要求 64 字节。
+
+| 模式 | 帧体 |
+| --- | --- |
+| 1、11 | 字面量与扩展区、逆序命令区、命令字节数（Int32）。模式 1 每条命令三字节，模式 11 每条两字节，后者适用于 4,096 至 65,535 字节。 |
+| 2 | 至多 512 字节且不超过原始长度一半的重复周期。 |
+| 3、7 | 32 位首项和公差，加法按 32 位回绕。模式 7 先恢复四字节的元素数量。 |
+| 4、8 | 位宽（1 至 30）、四字节基值和按列打包的差值。每个完整包包含 32 行、16 列，其余部分按四列处理，最后不足 16 字节的部分原样存储。模式 8 先恢复元素数量。 |
+| 5 | 行跨度与固定前缀长度（各 UInt16），然后是公共前缀和逐行剩余字节。 |
+| 6 | 每块最多 1 MiB。块头记录数据长度和命令字节数。数据长度的最高位指示奇偶字节差分。命令按距离低字节、距离高字节、字面量长度和匹配长度分成四个平面。 |
+| 9 | 重复文本模板、十进制或布尔字段值和原样尾部。 |
+
+模式 10 和大于 11 的值保留，读取时拒绝。命令从后向前读取，扩展和字面量从前向后读取。长度扩展小于 255 时占一字节，其他值以 `FF` 后接完整的四字节扩展值表示。命令结束后至少保留五个字面量字节。每个分块流以一个有符号 Int32 开头，零表示原样存储，正值表示前缀编码后的字节数，负值的绝对值表示紧凑长度平面的字节数。前缀码最长 11 位，共 13 个独立通道。解码器检查码树、通道长度、填充和解码总长度。
+
+## LUM2 帧格式
+
+所有多字节定长整数采用小端序。帧以 ASCII `LUM2` 和非负 `Int32` 原始长度开头。空输入仅包含这八字节头部。
 
 非空帧包含以下序列：
 
@@ -39,7 +64,7 @@ C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同
 
 最后一个序列的匹配半字节为零，仅包含字面量及其可选扩展，不跟随匹配距离。解码器要求存在结束序列，且实际输出长度与头部声明完全相同。
 
-## 匹配与执行
+## LUM2 匹配与执行
 
 .NET 编码器采用 64 KiB 窗口、每线程复用且不清零的低 16 位位置表、跳步扫描、向后扩展和单步懒匹配。每线程最多保留 32,768 个表项（64 KiB）。预热后的跨度操作不需要托管分配。
 

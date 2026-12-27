@@ -2,7 +2,7 @@
 
 [Chinese](compression.cn.md)
 
-`LuminPack.Utility.LuminCompressor` compresses byte spans. `[LuminPackCompress]` uses the same codec for unmanaged array members. Compression is independent of the binary and JSON serializers.
+`LuminPack.Utility.LuminCompressor` compresses byte spans. `[LuminPackCompress]` uses the same codec for unmanaged array members. Compression is independent of the binary and JSON serializers. Writers default to LUM3 Turbo. Readers identify LUM2 and LUM3 automatically.
 
 ```csharp
 byte[] compressed = LuminCompressor.Compress(input);
@@ -17,13 +17,38 @@ LuminCompressor.Decompress(storage.AsSpan(0, written), output);
 
 The span overloads use caller-owned, non-overlapping input and output. Compression requires the full advertised maximum capacity, even when the result is smaller. Decompression requires the declared output capacity and returns the exact number of bytes written. The `LuminBufferWriter` overloads support using the same writer for input and output by staging the result before replacing its contents.
 
-`GetMaxCompressedSize(0)` is 8. For nonempty input the bound is `8 + length + (length >> 7) + 16`; negative lengths and lengths above 2,130,836,464 throw `ArgumentOutOfRangeException`. This bounds literal extensions and sequence framing, including incompressible data.
+LUM3 requires `length + 9` bytes of destination capacity, including a nine-byte header for empty input. The maximum input length is 2,147,483,638 bytes. To select a standalone writer, pass the same profile for sizing and compression.
 
-C++ exposes the same frames through `<luminpack/compression.h>` and `luminpack::compression`. Use `max_compressed_size(input.size())` to allocate a destination, then use the byte count returned by `compress(input, destination)` to select the written frame. `decompressed_size(frame)` gives the destination size for `decompress(frame, destination)`. Both operations use non-overlapping caller-owned spans. A malformed frame can leave a decoded prefix in the destination.
+```csharp
+var profile = LuminCompression.Lum2;
+byte[] buffer = new byte[LuminCompressor.GetMaxCompressedSize(input.Length, profile)];
+int count = LuminCompressor.Compress(input, buffer, profile);
+byte[] decoded = LuminCompressor.Decompress(buffer.AsSpan(0, count));
+```
 
-## Frame format
+`Turbo` uses seven-byte hashing and packed length planes for large inputs. `Fast` skips block entropy coding. `Balanced` also prefix-codes profitable command planes. `Compact` probes more positions and lowers the savings threshold. These four profiles share one LUM3 decoder. `Lum2` selects a separate LUM2 writer with an eight-byte empty frame, a nonempty bound of `8 + length + (length >> 7) + 16` and an input limit of 2,130,836,464 bytes.
 
-All multibyte fixed integers are little-endian. A frame starts with ASCII `LUM2` and a nonnegative `Int32` original length. Empty input consists of this eight-byte header alone. The decoder accepts only the `LUM2` signature.
+C++ exposes the same frames through `<luminpack/compression.h>` and `luminpack::compression`. Use `max_compressed_size(input.size())` to allocate a destination, then use the byte count returned by `compress(input, destination)` to select the written frame. `decompressed_size(frame)` gives the destination size for `decompress(frame, destination)`. Both operations use non-overlapping caller-owned spans. A malformed frame can leave a decoded prefix in the destination. Pair `max_compressed_size_lum2` with `compress_lum2` for explicit LUM2 output.
+
+## LUM3 frame format
+
+Fixed-width integers are little-endian. The header contains ASCII `LUM3`, a nonnegative original byte count (Int32) and a one-byte mode. Mode 0 stores exactly the original bytes. Every other body must be nonempty and shorter than the original. Mode 1 requires at least 32 original bytes. The other compressed modes require at least 64.
+
+| Mode | Body |
+| --- | --- |
+| 1, 11 | Literals and extensions, reversed commands and an Int32 command byte count. Mode 1 uses three-byte commands. Mode 11 uses two-byte commands for inputs of 4,096 through 65,535 bytes. |
+| 2 | A repeating period of at most 512 bytes and at most half the original length. |
+| 3, 7 | A 32-bit initial value and wrapping increment. Mode 7 restores a four-byte element count first. |
+| 4, 8 | A bit width from 1 through 30, a four-byte base and packed column deltas. Full packets have 32 rows of 16 lanes. Remaining rows use four lanes with a raw tail shorter than 16 bytes. Mode 8 restores the count first. |
+| 5 | Row stride and shared prefix length as UInt16 values, then the shared prefix and each row suffix. |
+| 6 | Independent blocks of up to 1 MiB. The header contains the data and command byte counts. The high data bit selects even and odd byte differences. The four command planes store low and high distance bytes, literal lengths and match lengths. |
+| 9 | Repeated text template, decimal or boolean field values and a raw suffix. |
+
+Mode 10 and values above 11 are reserved and rejected. Commands run backwards while extensions and literals run forwards. A length extension below 255 takes one byte. Larger extensions use `FF` followed by the complete four-byte extension. At least five literal bytes must follow the last match. Each block stream starts with a signed Int32. Zero selects raw bytes, a positive value gives the prefix-coded byte count and a negative value gives the negated packed length plane size. Prefix codes use up to 11 bits and 13 independent lanes. The decoder validates the tree, lane sizes, padding and exact decoded length.
+
+## LUM2 frame format
+
+All multibyte fixed integers are little-endian. A frame starts with ASCII `LUM2` and a nonnegative `Int32` original length. Empty input consists of this eight-byte header alone.
 
 Each nonempty frame contains sequences:
 
@@ -39,7 +64,7 @@ An extension below 255 occupies one byte. Otherwise, the byte `FF` is followed b
 
 The final sequence has a zero match nibble and contains only literals and their optional extension. No match distance follows it. The decoder requires the final sequence and an exact match between produced bytes and the declared length.
 
-## Matching and execution
+## LUM2 Matching and execution
 
 The .NET encoder uses a 64 KiB window, an uncleared per-thread table of low 16-bit positions, skip acceleration, backward extension and one-step lazy matching. The table retains at most 32,768 entries (64 KiB) per thread. Warm span operations need no managed allocation.
 

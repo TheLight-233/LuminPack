@@ -9,7 +9,7 @@ The .NET source generator creates Binary and JSON formatters at compile time. It
 
 This skill is about using the library. It does not describe how to maintain the LuminPack repository.
 
-For standalone C++ LUM2 frames, use `luminpack::compression` with non-overlapping caller-owned spans. Allocate with `max_compressed_size` or `decompressed_size` before calling `compress` or `decompress`.
+The default compressor writes LUM3 Turbo. Both signatures are read automatically. For C# LUM2 output pass `LuminCompression.Lum2` to both `GetMaxCompressedSize` and `Compress`. For standalone C++ frames, use `luminpack::compression` with non-overlapping caller-owned spans. Allocate with `max_compressed_size` or `decompressed_size` before calling `compress` or `decompress`.
 
 Enable `LuminPackExportContract` in the Next model build. Run `LuminPack.Codegen export` on the assembly and `LuminPack.Codegen generate --language <cpp|java|go|typescript>` on the resulting manifest. Java and the dynamic Go API use records keyed by .NET member name. For eligible closed Go records, prefer the generated concrete model and its Binary or UTF-8 JSON encode/decode functions. Use the schema loader for tracked, versioned or Custom contracts. TypeScript emits model types and uses `bigint` for 64-bit integers. Use `LuminPack.Codegen project` for a runtime-loadable JSON contract in Java, Go, or TypeScript. Match the Binary profile and JSON encoding across endpoints. [Cross-language contracts](../../docs/portable-runtime.md)
 
@@ -63,7 +63,7 @@ Generated `Memory<T>`, `ReadOnlyMemory<T>`, and supported `ReadOnlySequence<T>` 
 
 Generated C++ native integers use `std::intptr_t` and `std::uintptr_t`. Binary requires matching native widths in .NET and C++ for both positional and Version records. JSON uses the default .NET 64-bit integer parse followed by conversion to the target native width.
 
-Use `[LuminPackCompress]` on supported raw array or List fields in C# to generate their C++ Binary compression codecs. Forwarded jagged vectors use LUM2 for their raw leaves. C++ must reserve space for the count, frame length, and `compression::max_compressed_size` of the raw storage. JSON uses the normal collection codec.
+Use `[LuminPackCompress]` on supported raw array or List fields in C# to generate their C++ Binary compression codecs. Forwarded jagged vectors use LUM3 Turbo for their raw leaves. C++ must reserve space for the count, frame length, and `compression::max_compressed_size` of the raw storage. JSON uses the normal collection codec.
 
 Generated Native nullable slots require one exported CLR model that matches the target ABI's flag offset, payload offset and stride. Use the same layout at both endpoints, including when the process architectures differ.
 

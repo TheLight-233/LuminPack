@@ -1,4 +1,4 @@
-// LuminZ uses a per-thread, uncleared table of 16-bit positions and a 64 KiB window.
+// LUM2 uses a per-thread, uncleared table of 16-bit positions and a 64 KiB window.
 // A modular distance is validated before reading a stale candidate. Matching keeps
 // skip acceleration, backward extension and one-step lazy evaluation.
 //
@@ -11,6 +11,7 @@
 // Empty input has only the eight-byte header. Earlier LUMZ frames are rejected.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -29,7 +30,7 @@ using System.Runtime.Intrinsics.X86;
 namespace LuminPack.Utility;
 
 /// <summary>
-/// LuminZ: a high-performance in-memory compression algorithm for LuminPack binary payloads.
+/// Compresses LuminPack data with LUM3 Turbo by default and reads both LUM2 and LUM3.
 /// </summary>
 public static partial class LuminCompressor
 {
@@ -103,7 +104,22 @@ public static partial class LuminCompressor
     /// <returns>The result of the operation.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetMaxCompressedSize(int sourceLength)
+        => GetMaxCompressedSize(sourceLength, LuminCompression.Turbo);
+
+    /// <summary>Returns the full scratch capacity for the selected writer.</summary>
+    /// <param name="sourceLength">The uncompressed byte count.</param>
+    /// <param name="profile">The selected compression writer.</param>
+    /// <returns>The required destination capacity in bytes.</returns>
+    public static int GetMaxCompressedSize(int sourceLength, LuminCompression profile)
     {
+        if (profile > LuminCompression.Compact)
+            LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(profile));
+        if (profile != LuminCompression.Lum2)
+        {
+            if ((uint)sourceLength > int.MaxValue - Lum3.Header)
+                ThrowSourceTooLarge();
+            return sourceLength + Lum3.Header;
+        }
         if (sourceLength == 0)
             return HeaderSize;
         // A two-byte literal extension needs at least 270 literals. Longer
@@ -133,6 +149,8 @@ public static partial class LuminCompressor
     /// <returns>The declared decoded size.</returns>
     private static int GetDecompressedSize(ReadOnlySpan<byte> compressed, bool automaticAllocation)
     {
+        if (Lum3.IsFrame(compressed))
+            return Lum3.Inspect(compressed, automaticAllocation);
         if (compressed.Length < HeaderSize)
             ThrowInvalidData();
         ref byte p = ref MemoryMarshal.GetReference(compressed);
@@ -149,18 +167,25 @@ public static partial class LuminCompressor
     /// <param name="source">The input data to process.</param>
     /// <returns>The result of the operation.</returns>
     public static byte[] Compress(ReadOnlySpan<byte> source)
+        => Compress(source, LuminCompression.Turbo);
+
+    /// <summary>Compresses a block into an independently owned frame with the selected writer.</summary>
+    /// <param name="source">The input to process.</param>
+    /// <param name="profile">The selected compression writer.</param>
+    /// <returns>An independently owned frame.</returns>
+    public static byte[] Compress(ReadOnlySpan<byte> source, LuminCompression profile)
     {
         // Below the match threshold, a nonempty frame needs only its final token and at most one length byte.
-        if (source.Length < Math.Min(MinimumMatchInput, 15 + byte.MaxValue))
+        if (profile == LuminCompression.Lum2 && source.Length < Math.Min(MinimumMatchInput, 15 + byte.MaxValue))
             return CompressLiteralFrame(source);
 
-        int maxLen = GetMaxCompressedSize(source.Length);
+        int maxLen = GetMaxCompressedSize(source.Length, profile);
         if (source.Length <= StackCompressionLimit)
-            return CompressToSmallArray(source);
+            return CompressToSmallArray(source, profile);
         byte[] tmp = ArrayPool<byte>.Shared.Rent(maxLen);
         try
         {
-            int written = Compress(source, tmp.AsSpan(0, maxLen));
+            int written = Compress(source, tmp.AsSpan(0, maxLen), profile);
 #if NET6_0_OR_GREATER
             var arr = GC.AllocateUninitializedArray<byte>(written);
             LuminPackMarshal.CopyBlockUnaligned(ref MemoryMarshal.GetReference(arr.AsSpan()), ref MemoryMarshal.GetReference(tmp.AsSpan()), (uint)written);
@@ -179,15 +204,16 @@ public static partial class LuminCompressor
 
     /// <summary>Compresses a small matchable input using a bounded stack buffer.</summary>
     /// <param name="source">The complete input whose length is already bounded.</param>
+    /// <param name="profile">The selected writer.</param>
     /// <returns>The independently owned frame at its exact compressed length.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
 #if NET6_0_OR_GREATER
     [SkipLocalsInit]
 #endif
-    private static byte[] CompressToSmallArray(ReadOnlySpan<byte> source)
+    private static byte[] CompressToSmallArray(ReadOnlySpan<byte> source, LuminCompression profile)
     {
-        Span<byte> scratch = stackalloc byte[GetMaxCompressedSize(StackCompressionLimit)];
-        int written = Compress(source, scratch);
+        Span<byte> scratch = stackalloc byte[GetMaxCompressedSize(StackCompressionLimit, profile)];
+        int written = Compress(source, scratch, profile);
 #if NET6_0_OR_GREATER
         var result = GC.AllocateUninitializedArray<byte>(written);
 #else
@@ -219,9 +245,21 @@ public static partial class LuminCompressor
     /// <param name="destination">The destination receiving the result.</param>
     /// <returns>The result of the operation.</returns>
     public static int Compress(ReadOnlySpan<byte> source, Span<byte> destination)
+        => Compress(source, destination, LuminCompression.Turbo);
+
+    /// <summary>Compresses a block into disjoint caller-owned storage with the selected writer.</summary>
+    /// <param name="source">The input to process.</param>
+    /// <param name="destination">The storage receiving the result.</param>
+    /// <param name="profile">The selected compression writer.</param>
+    /// <returns>The number of bytes written.</returns>
+    public static int Compress(ReadOnlySpan<byte> source, Span<byte> destination, LuminCompression profile)
     {
-        if (destination.Length < GetMaxCompressedSize(source.Length))
+        if (destination.Length < GetMaxCompressedSize(source.Length, profile))
             ThrowInsufficientBuffer();
+        if (source.Overlaps(destination))
+            LuminPackExceptionHelper.ThrowArgumentException("Compression requires disjoint buffers.", nameof(destination));
+        if (profile != LuminCompression.Lum2)
+            return Lum3.Compress(source, destination, profile);
 
         if (source.IsEmpty)
         {
@@ -243,6 +281,8 @@ public static partial class LuminCompressor
     /// <returns>The result of the operation.</returns>
     public static int Decompress(ReadOnlySpan<byte> source, Span<byte> destination)
     {
+        if (Lum3.IsFrame(source))
+            return Lum3.Decompress(source, destination);
         if (source.Length < HeaderSize)
             ThrowInvalidData();
         ref byte src = ref MemoryMarshal.GetReference(source);
@@ -267,17 +307,25 @@ public static partial class LuminCompressor
     /// <param name="destination">The destination receiving the result.</param>
     /// <returns>The result of the operation.</returns>
     public static int Compress(LuminBufferWriter source, LuminBufferWriter destination)
+        => Compress(source, destination, LuminCompression.Turbo);
+
+    /// <summary>Compresses into a buffer writer, staging input when both writers are identical.</summary>
+    /// <param name="source">The input to process.</param>
+    /// <param name="destination">The storage receiving the result.</param>
+    /// <param name="profile">The selected compression writer.</param>
+    /// <returns>The number of bytes written.</returns>
+    public static int Compress(LuminBufferWriter source, LuminBufferWriter destination, LuminCompression profile)
     {
         ReadOnlySpan<byte> srcSpan = source.GetSpan();
-        int needed = GetMaxCompressedSize(srcSpan.Length);
+        int needed = GetMaxCompressedSize(srcSpan.Length, profile);
 
         // EnsureCapacity and the output write both invalidate/corrupt srcSpan
         // when source and destination are the same unmanaged buffer.
         if (ReferenceEquals(source, destination))
-            return CompressAliased(source, srcSpan, needed);
+            return CompressAliased(source, srcSpan, needed, profile);
 
         destination.EnsureCapacity(needed);
-        int written = Compress(srcSpan, destination.GetFullSpan());
+        int written = Compress(srcSpan, destination.GetFullSpan(), profile);
         destination.SetWrittenCount(written);
         return written;
     }
@@ -309,17 +357,18 @@ public static partial class LuminCompressor
     /// <param name="buffer">The buffer used by this operation.</param>
     /// <param name="source">The input data to process.</param>
     /// <param name="maxLength">The max length used by this operation.</param>
+    /// <param name="profile">The selected writer.</param>
     /// <returns>The result of the operation.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int CompressAliased(
         LuminBufferWriter buffer,
         ReadOnlySpan<byte> source,
-        int maxLength)
+        int maxLength, LuminCompression profile)
     {
         byte[] temp = ArrayPool<byte>.Shared.Rent(maxLength);
         try
         {
-            int written = Compress(source, temp.AsSpan(0, maxLength));
+            int written = Compress(source, temp.AsSpan(0, maxLength), profile);
             buffer.EnsureCapacity(written);
             temp.AsSpan(0, written).CopyTo(buffer.GetFullSpan());
             buffer.SetWrittenCount(written);

@@ -11,6 +11,8 @@ internal static class CompressionSafetyPerfTest
     /// <param name="results">The results used by this operation.</param>
     public static void Run(List<string> results)
     {
+        RunCase(results, nameof(TurboFrames), TurboFrames);
+        RunCase(results, nameof(RejectMalformedLum3), RejectMalformedLum3);
         RunCase(results, nameof(LargeWindowMaintainsCompressionAndRoundTrips),
             LargeWindowMaintainsCompressionAndRoundTrips);
         RunCase(results, nameof(AliasedWriterRoundTripsWithoutOverwritingInput),
@@ -35,6 +37,62 @@ internal static class CompressionSafetyPerfTest
         RunCase(results, nameof(MatchCountersFindEveryMismatch), MatchCountersFindEveryMismatch);
         RunCase(results, nameof(CompactLengthsRejectMalformedFrames), CompactLengthsRejectMalformedFrames);
         RunCase(results, nameof(CompressedBoundsRejectOverflow), CompressedBoundsRejectOverflow);
+    }
+
+    /// <summary>Checks exact raw, period and progression frames plus the SIMD and block boundaries.</summary>
+    private static void TurboFrames()
+    {
+        Assert(LuminCompressor.Compress(Array.Empty<byte>()).AsSpan().SequenceEqual("LUM3\0\0\0\0\0"u8),
+            "The default empty frame changed.");
+        Assert(LuminCompressor.Compress(new byte[256]).AsSpan().SequenceEqual("LUM3\0\x01\0\0\x02\0"u8),
+            "The default period frame changed.");
+        var split = Convert.FromHexString("4C554D33400000000127413132333435F1010003000000");
+        var expected = Enumerable.Repeat((byte)'A', 64).ToArray();
+        "12345"u8.CopyTo(expected.AsSpan(59));
+        Assert(LuminCompressor.Decompress(split).AsSpan().SequenceEqual(expected), "Invalid split command decoding.");
+        split[17] = 2;
+        ExpectInvalidFrame(split, "A match before the start of output was accepted.");
+        byte[] sequence = new byte[64];
+        for (int i = 0; i < 16; i++)
+            WireBytes.WriteInt32LittleEndian(sequence.AsSpan(i * 4), 3 + i * 7);
+        Assert(LuminCompressor.Compress(sequence).AsSpan().SequenceEqual("LUM3@\0\0\0\x03\x03\0\0\0\x07\0\0\0"u8),
+            "The LUM3 progression frame changed.");
+        foreach (int n in new[] { 0, 1, 31, 32, 63, 64, 1023, 4095, 4096, 16384, 65535, 65536, 1048599 })
+        {
+            var raw = BuildPseudoRandomPayload(n);
+            for (int j = 48; j < n; j++)
+                if (j % 48 < 38) raw[j] = raw[j - 48];
+            foreach (var profile in new[] { LuminCompression.Turbo, LuminCompression.Fast,
+                LuminCompression.Balanced, LuminCompression.Compact })
+            {
+                var frame = LuminCompressor.Compress(raw, profile);
+                Assert(frame.AsSpan(0, 4).SequenceEqual("LUM3"u8) && frame.Length <= n + 9, "Invalid LUM3 bound.");
+                Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(raw), "LUM3 round trip failed.");
+                if (profile == LuminCompression.Turbo)
+                    Assert(frame.AsSpan().SequenceEqual(LuminCompressor.Compress(raw)), "Turbo must be the default.");
+            }
+        }
+    }
+
+    /// <summary>Checks reserved modes, malformed command streams and automatic expansion limits.</summary>
+    private static void RejectMalformedLum3()
+    {
+        var frame = LuminCompressor.Compress(new byte[256]);
+        foreach (byte mode in new byte[] { 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 255 })
+        {
+            frame[8] = mode;
+            ExpectInvalidFrame(frame, "Malformed LUM3 mode was accepted.");
+        }
+        frame[8] = 2;
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(4), 64 * 1024 * 1024 + 1);
+        Assert(LuminCompressor.GetDecompressedSize(frame) == 64 * 1024 * 1024 + 1, "Size inspection rejected a valid frame.");
+        ExpectInvalidFrame(frame, "Automatic expansion exceeded the high-ratio cap.");
+        byte[] raw = BuildLargeWindowPayload(192 * 1024);
+        raw[0] ^= 1; // Break the row prefix so this exercises the block writer.
+        var block = LuminCompressor.Compress(raw);
+        Assert(block[8] == 6, "Expected a block frame.");
+        WireBytes.WriteInt32LittleEndian(block.AsSpan(13), int.MaxValue);
+        ExpectInvalidFrame(block, "Invalid command plane size was accepted.");
     }
 
     /// <summary>Verifies large window maintains compression and round trips.</summary>
@@ -175,15 +233,15 @@ internal static class CompressionSafetyPerfTest
             byte[] input = BuildPseudoRandomPayload(length);
             if (repetitive)
                 input.AsSpan().Fill(0x41);
-            int bound = LuminCompressor.GetMaxCompressedSize(length);
+            int bound = LuminCompressor.GetMaxCompressedSize(length, LuminCompression.Lum2);
             byte[] buffer = Enumerable.Repeat((byte)0xA5, bound + 16).ToArray();
-            int count = LuminCompressor.Compress(input, buffer.AsSpan(7, bound));
+            int count = LuminCompressor.Compress(input, buffer.AsSpan(7, bound), LuminCompression.Lum2);
             Assert(count <= bound, "Compression exceeded its advertised bound.");
             Assert(buffer.AsSpan(0, 7).ToArray().All(b => b == 0xA5)
                 && buffer.AsSpan(7 + count).ToArray().All(b => b == 0xA5), "Compression overwrote its exact output.");
             byte[] frame = buffer.AsSpan(7, count).ToArray();
             if (length <= 20)
-                Assert(LuminCompressor.Compress(input).AsSpan().SequenceEqual(frame),
+                Assert(LuminCompressor.Compress(input, LuminCompression.Lum2).AsSpan().SequenceEqual(frame),
                     "Allocating compression changed the length or content of a literal-only frame.");
             Assert(frame.AsSpan(0, 4).SequenceEqual("LUM2"u8), "The compact frame signature changed.");
             Assert(LuminCompressor.GetDecompressedSize(frame) == length, "The declared output length changed.");
@@ -208,9 +266,9 @@ internal static class CompressionSafetyPerfTest
         foreach (int size in new[] { 2048, 2049, 65535, 65536, 131073 })
         {
             byte[] stale = BuildPseudoRandomPayload(size);
-            Assert(LuminCompressor.Decompress(LuminCompressor.Compress(stale)).AsSpan().SequenceEqual(stale),
+            Assert(LuminCompressor.Decompress(LuminCompressor.Compress(stale, LuminCompression.Lum2)).AsSpan().SequenceEqual(stale),
                 "Changing the active hash width broke the round trip.");
-            Assert(LuminCompressor.Compress(input).AsSpan().SequenceEqual(expected),
+            Assert(LuminCompressor.Compress(input, LuminCompression.Lum2).AsSpan().SequenceEqual(expected),
                 $"The shared table lost the longer match after a {size}-byte input.");
         }
     }
@@ -225,9 +283,9 @@ internal static class CompressionSafetyPerfTest
             for (int i = 0; i < input.Length; i++)
                 input[i] = (byte)(1 + i % literals);
 
-            int bound = LuminCompressor.GetMaxCompressedSize(input.Length);
+            int bound = LuminCompressor.GetMaxCompressedSize(input.Length, LuminCompression.Lum2);
             byte[] buffer = Enumerable.Repeat((byte)0xA5, bound + 2).ToArray();
-            int written = LuminCompressor.Compress(input, buffer.AsSpan(1, bound));
+            int written = LuminCompressor.Compress(input, buffer.AsSpan(1, bound), LuminCompression.Lum2);
             int expected = 8 + 1 + (literals >= 15 ? 1 : 0) + literals + 2 + 1 + 5;
             Assert(written == expected && buffer[0] == 0xA5 && buffer.Skip(1 + written).All(b => b == 0xA5),
                 $"The encoder crossed the exact frame boundary for {literals} literals.");
@@ -258,9 +316,9 @@ internal static class CompressionSafetyPerfTest
             expected.Add(0x50);
             expected.AddRange(input.AsSpan(input.Length - 5).ToArray());
 
-            int bound = LuminCompressor.GetMaxCompressedSize(input.Length);
+            int bound = LuminCompressor.GetMaxCompressedSize(input.Length, LuminCompression.Lum2);
             byte[] output = Enumerable.Repeat((byte)0xA5, bound + 2).ToArray();
-            int written = LuminCompressor.Compress(input, output.AsSpan(1, bound));
+            int written = LuminCompressor.Compress(input, output.AsSpan(1, bound), LuminCompression.Lum2);
             Assert(output.AsSpan(1, written).SequenceEqual(expected.ToArray())
                 && output[0] == 0xA5 && output.Skip(written + 1).All(b => b == 0xA5),
                 $"A packed store changed the frame or its guard for {literals} literals and a {length}-byte match.");
@@ -415,7 +473,7 @@ internal static class CompressionSafetyPerfTest
         byte[] expected = [(byte)'L', (byte)'U', (byte)'M', (byte)'2', 0x98, 1, 0, 0,
             0x1F, 0x41, 1, 0, 0xFF, 0x80, 1, 0x50, 0x41, 0x41, 0x41, 0x41, 0x41];
         byte[] repeated = Enumerable.Repeat((byte)0x41, 408).ToArray();
-        Assert(LuminCompressor.Compress(repeated).AsSpan().SequenceEqual(expected),
+        Assert(LuminCompressor.Compress(repeated, LuminCompression.Lum2).AsSpan().SequenceEqual(expected),
             "The escaped-length wire fixture changed.");
         Assert(LuminCompressor.Decompress(expected).AsSpan().SequenceEqual(repeated),
             "The escaped-length wire fixture was not decoded.");
@@ -440,7 +498,7 @@ internal static class CompressionSafetyPerfTest
             ExpectInvalidData(() => LuminCompressor.GetDecompressedSize(bytes), "A malformed compact length was accepted.");
             ExpectInvalidFrame(bytes, "A malformed high-ratio frame was accepted.");
         }
-        byte[] valid = LuminCompressor.Compress(new byte[65536]);
+        byte[] valid = LuminCompressor.Compress(new byte[65536], LuminCompression.Lum2);
         Assert(LuminCompressor.GetAutomaticDecompressedSize(valid) == 65536,
             "A bounded high-ratio frame was rejected.");
         for (int length = 0; length < valid.Length; length++)
@@ -455,13 +513,13 @@ internal static class CompressionSafetyPerfTest
     /// <summary>Checks the advertised compression bound at its representable limits.</summary>
     private static void CompressedBoundsRejectOverflow()
     {
-        Assert(LuminCompressor.GetMaxCompressedSize(0) == 8, "The empty-frame bound changed.");
-        Assert(LuminCompressor.GetMaxCompressedSize(2_130_836_464) == int.MaxValue, "The maximum bound overflowed.");
+        Assert(LuminCompressor.GetMaxCompressedSize(0, LuminCompression.Lum2) == 8, "The empty-frame bound changed.");
+        Assert(LuminCompressor.GetMaxCompressedSize(2_130_836_464, LuminCompression.Lum2) == int.MaxValue, "The maximum bound overflowed.");
         foreach (int length in new[] { -1, int.MinValue, 2_130_836_465, int.MaxValue })
         {
             try
             {
-                LuminCompressor.GetMaxCompressedSize(length);
+                LuminCompressor.GetMaxCompressedSize(length, LuminCompression.Lum2);
             }
             catch (ArgumentOutOfRangeException)
             {

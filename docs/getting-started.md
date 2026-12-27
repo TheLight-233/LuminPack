@@ -127,7 +127,7 @@ byte[] packed = LuminCompressor.Compress(bytes);
 byte[] unpacked = LuminCompressor.Decompress(packed);
 ```
 
-The codec uses `LUM2` frames with compact length extensions. See [compression](compression.md) for buffer sizing, wire encoding and validation.
+The default writer uses LUM3 Turbo. Pass `LuminCompression.Lum2` to write LUM2. The reader accepts both. See [compression](compression.md) for buffer sizing, wire encoding and validation.
 
 ## Next steps
 
