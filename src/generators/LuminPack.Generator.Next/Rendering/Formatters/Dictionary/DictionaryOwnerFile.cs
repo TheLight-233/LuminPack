@@ -1255,6 +1255,12 @@ internal static class DictionaryOwnerFile
                     {
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
+                        if (key == "string" && contractModel?.Supports("PreparedJsonStringMap") == true)
+                        {
+                            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
+                                ", TLuminProfile>(ref reader, value, false))");
+                            w.Indented(() => w.Line("return;"));
+                        }
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, "value[key] = itemValue;",
                             compact: contractModel?.Supports("JsonCompactProperties") == true, keyType: key);
                         w.Line("return;");

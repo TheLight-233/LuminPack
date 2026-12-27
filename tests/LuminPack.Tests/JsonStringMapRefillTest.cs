@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Collections.ObjectModel;
 using System.Text;
 using LuminPack;
 using LuminPack.Option;
@@ -94,6 +95,75 @@ public sealed class JsonStringMapRefillTest
         Assert.Equal(79, map.Count);
         Assert.Equal(100, map["key-1"]);
         Assert.Equal(2, map["last"]);
+    }
+
+    /// <summary>Repeated key orders may share immutable keys and never mutable slots or old values.</summary>
+    /// <param name="count">The number of keys near capacity and index limits.</param>
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(129)]
+    [InlineData(4096)]
+    public void FreshJsonMapsVerifyNamesAndKeepIndependentTables(int count)
+    {
+        var source = Enumerable.Range(0, count).ToDictionary(i => "property-" + i, i => "value-" + i);
+        string json = LuminPackSerializer.SerializeJson(source);
+        for (int pass = 0; pass < 4; pass++)
+        {
+            var first = LuminPackSerializer.DeserializeJson<Dictionary<string, string>>(json);
+            var second = LuminPackSerializer.DeserializeJson<IReadOnlyDictionary<string, string>>(json);
+            Assert.Equal(source.ToArray(), first.ToArray());
+            first.Remove("property-0");
+            first.EnsureCapacity(count * 2);
+            first.Clear();
+            Assert.Equal(source.ToArray(), second.ToArray());
+            foreach (var entry in source)
+                Assert.Equal(entry.Value, second[entry.Key]);
+        }
+
+        string changed = json.Replace("\"property-1\"", "\"changed\"").Replace("\"value-0\"", "null")
+            .Replace("\"property-2\"", "\"prop\\u0065rty-2\"").Replace("\"value-3\"", "\"new\\tvalue\"");
+        var copy = LuminPackSerializer.DeserializeJson<ReadOnlyDictionary<string, string>, TestStrictUtf8Length>(
+            Encoding.UTF8.GetBytes(changed));
+        Assert.Equal(count, copy.Count);
+        Assert.Null(copy["property-0"]);
+        Assert.False(copy.ContainsKey("property-1"));
+        Assert.Equal("value-1", copy["changed"]);
+        Assert.Equal("value-2", copy["property-2"]);
+        Assert.Equal("new\tvalue", copy["property-3"]);
+        Assert.Equal("value-3", source["property-3"]);
+    }
+
+    /// <summary>A new concrete map replaces duplicates and exposes only complete properties when decoding fails.</summary>
+    [Fact]
+    public void FreshJsonMapPublishesOnlyCompleteValues()
+    {
+        var source = Enumerable.Range(0, 128).ToDictionary(i => "property-" + i, i => i);
+        string json = LuminPackSerializer.SerializeJson(source);
+        for (int i = 0; i < 5; i++)
+            Assert.Equal(source.ToArray(), LuminPackSerializer.DeserializeJson<Dictionary<string, int>>(json).ToArray());
+        string broken = json.Replace("\"property-67\":67", "\"property-67\":false");
+        Dictionary<string, int> target = null!;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(broken, ref target));
+        Assert.Equal(source.Take(67), target);
+        for (int i = 0; i < 67; i++)
+            Assert.True(target.Remove("property-" + i));
+        Assert.Empty(target);
+
+        string duplicate = json[..^1] + ",\"prop\\u0065rty-0\":99}";
+        var updated = LuminPackSerializer.DeserializeJson<Dictionary<string, int>>(duplicate);
+        Assert.Equal(128, updated.Count);
+        Assert.Equal(99, updated["property-0"]);
+        Assert.Equal(source.Keys.ToArray(), updated.Keys);
+        IDictionary<string, int> mutable = null!;
+        IReadOnlyDictionary<string, int> readOnly = null!;
+        ReadOnlyDictionary<string, int> wrapper = null!;
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson(duplicate, ref mutable));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson(duplicate, ref readOnly));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson(duplicate, ref wrapper));
+        Assert.Null(mutable);
+        Assert.Null(readOnly);
+        Assert.Null(wrapper);
     }
 
     /// <summary>Floating-point values must retain the complete sign bit on otherwise equal reads.</summary>

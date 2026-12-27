@@ -52,12 +52,13 @@ public static partial class LuminPackMarshal
     /// <param name="reader">The reader before the next name or object end.</param>
     /// <param name="seed">The candidate key, or null.</param>
     /// <param name="key">The checked property name on success.</param>
+    /// <param name="requireValueHead">Whether a truncated property must use the original colon diagnostic.</param>
     /// <returns>False at the end of the object.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool ReadJsonMapKey<TOptions>(scoped ref LuminPackJsonReader reader, string? seed, out string key)
-        where TOptions : struct, ILuminPackOptions
+    private static bool ReadJsonMapKey<TOptions>(scoped ref LuminPackJsonReader reader, string? seed, out string key,
+        bool requireValueHead = true) where TOptions : struct, ILuminPackOptions
     {
-        if (reader.TryReadSeededProperty<TOptions>(seed, out key))
+        if (reader.TryReadSeededProperty<TOptions>(seed, out key, requireValueHead))
             return true;
         key = seed!;
         return ReadJsonMapTokens<TOptions>(ref reader, ref key);
@@ -94,7 +95,8 @@ public static partial class LuminPackMarshal
     private static TValue ReadJsonMapValue<TValue, TOptions>(scoped ref LuminPackJsonReader reader, TValue prior)
         where TOptions : struct, ILuminPackOptions
     {
-        if (typeof(TValue) != typeof(string))
+        // String is the only reference admitted by CanReadJsonStringMap.
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
             return reader.Read<TValue, TOptions>();
         if (reader.CurrentTokenType == Token.Null)
         {

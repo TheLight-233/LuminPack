@@ -1419,9 +1419,18 @@ internal static class PairedDictionaryOwnerTemplate
                     {
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
+                        bool prepared = key == "string" && context.UsesRawOrStringEntries && context.Supports("PreparedJsonStringMap");
+                        if (prepared)
+                        {
+                            w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
+                                ", TLuminProfile>(ref reader, staged, true))");
+                            w.Open();
+                        }
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
                             ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match,
                             compact: !ordered && context.Supports("JsonCompactProperties"), keyType: key);
+                        if (prepared)
+                            w.Close();
                         w.Close();
                         w.Line("else");
                         w.Open();

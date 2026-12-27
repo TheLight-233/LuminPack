@@ -207,17 +207,19 @@ internal static class FormatterConcurrentTraits
     /// <summary>Checks the optional JSON reader of a dense dictionary with intrinsic values.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="dictionary">The framework dictionary definition.</param>
+    /// <param name="prepared">Whether a fresh object is built with an explicit duplicate policy.</param>
     /// <returns>Whether the complete generated call is supported.</returns>
-    internal static bool HasJsonStringMapReader(Compilation compilation, INamedTypeSymbol dictionary)
+    internal static bool HasJsonStringMapReader(Compilation compilation, INamedTypeSymbol dictionary, bool prepared = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
         var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var key = compilation.GetSpecialType(SpecialType.System_String);
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
-            owner.GetMembers("TryRefillJsonStringMap").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers(prepared ? "TryReadPreparedJsonStringMap" : "TryRefillJsonStringMap").OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, RefKind: RefKind.None,
-                    ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 2 } &&
+                    ReturnType.SpecialType: SpecialType.System_Boolean } && method.Parameters.Length == (prepared ? 3 : 2) &&
+                (!prepared || method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }) &&
                 method.TypeParameters[0] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
                     HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
                 method.TypeParameters[1] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&

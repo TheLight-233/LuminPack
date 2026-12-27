@@ -251,16 +251,19 @@ internal static class FormatterCapabilities
                 result.Add("JsonCompactProperties");
             if (flat && FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
                 result.Add("JsonObjectCapacity");
-            if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" &&
-                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } mutableMap &&
-                FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, mutableMap))
+            if (definition != "System.Collections.Generic.SortedList" &&
+                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } mutableMap)
             {
-                result.Add("JsonStableKeys");
-                if (flat)
+                bool direct = flat && value.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr);
+                if (direct && FormatterConcurrentTraits.HasJsonStringMapReader(compilation, mutableMap, prepared: true))
+                    result.Add("PreparedJsonStringMap");
+                if (definition != "System.Collections.ObjectModel.ReadOnlyDictionary" &&
+                    FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, mutableMap))
                 {
-                    result.Add("JsonPositionalPairs");
-                    if (value.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
-                        FormatterConcurrentTraits.HasJsonStringMapReader(compilation, mutableMap))
+                    result.Add("JsonStableKeys");
+                    if (flat)
+                        result.Add("JsonPositionalPairs");
+                    if (direct && FormatterConcurrentTraits.HasJsonStringMapReader(compilation, mutableMap))
                         result.Add("JsonStringMapRefill");
                 }
             }

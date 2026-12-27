@@ -22,6 +22,8 @@ internal static class SerializerStableStringDictionaryRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var previous = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryCommitStableStringKeys")));
+        var noJsonBuilder = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadPreparedJsonStringMap")));
         var noJsonRefill = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryRefillJsonStringMap")));
         var noCapacity = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -40,7 +42,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonRefill, noCapacity, noProperty, noFreshMap, noPayloadMap, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noFreshMap, noPayloadMap, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -60,6 +62,8 @@ internal static class SerializerStableStringDictionaryRegression
                 !generated.Contains("itemValue = operationState.Read<TLuminProfile>((string?)null)!;", StringComparison.Ordinal) ||
                 generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".ReadFreshStringMap<string, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
+                generated.Contains(".TryReadPreparedJsonStringMap<int, TLuminProfile>(ref reader, value, false)", StringComparison.Ordinal) != (input != noJsonBuilder) ||
+                generated.Contains(".TryReadPreparedJsonStringMap<string, TLuminProfile>(ref reader, staged, true)", StringComparison.Ordinal) != (input != noJsonBuilder) ||
                 generated.Contains(".TryRefillJsonStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (expected && input != noJsonRefill) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
                 generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||

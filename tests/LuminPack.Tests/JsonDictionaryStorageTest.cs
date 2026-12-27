@@ -22,7 +22,7 @@ public sealed class JsonDictionaryStorageTest
         foreach (int count in new[] { 0, 1, 3, 4, 7, 8, 15, 16, 31, 64, 199, 4096, 4097 })
         {
             string json = "{" + string.Join(",", Enumerable.Range(0, count).Select(i => $"\"key{i}\":{i}")) + "}";
-            Assert.Equal(count is >= 4 and <= 4096 && json.Length - 2 >= 64 ? count : 0, Hint(json, utf16));
+            Assert.Equal(count >= 4 && json.Length - 2 >= 64 ? Math.Min(count, 4096) : 0, Hint(json, utf16));
             Assert.Equal(0, Hint(json.Substring(0, json.Length - 1), utf16));
         }
         foreach (int count in new[] { 3, 4, 5 })
@@ -32,6 +32,12 @@ public sealed class JsonDictionaryStorageTest
         }
         Assert.Equal(0, Hint("{\"k\":\"" + new string(':', 4095) + "\"}", utf16));
         Assert.Equal(0, Hint("{\"k\":\"" + new string('x', 131072) + "\"}", utf16));
+        foreach (int count in new[] { 511, 512, 2047, 2048, 4096 })
+        {
+            string properties = string.Join(",", Enumerable.Range(0, count).Select(i => $"\"key-{i}\":{i}"));
+            string padded = "{" + properties + new string(' ', 131072) + "}";
+            Assert.Equal(count < 512 ? 0 : Math.Min(4096, count * 2), Hint(padded, utf16));
+        }
         Assert.Equal(0, Hint("[{\"a\":0}]", utf16));
         var source = Enumerable.Range(0, 256).ToDictionary(i => $"key:{i},", i => i == 48 ? "}" : $"\\\"π:{i},");
         string text = LuminPackSerializer.SerializeJson(source);

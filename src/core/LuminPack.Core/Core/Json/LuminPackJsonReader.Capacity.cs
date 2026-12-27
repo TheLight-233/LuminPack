@@ -110,15 +110,29 @@ namespace LuminPack.Core
 
             static int Estimate<T>(ReadOnlySpan<T> text, T end, T colon, T quote, int minimumLength) where T : IEquatable<T>
             {
-                int length = text.Slice(0, Math.Min(text.Length, 131072)).IndexOf(end);
+                const int probeLimit = 131072;
+                var prefix = text.Slice(0, Math.Min(text.Length, probeLimit));
+                int length = prefix.IndexOf(end);
+                bool partial = length < 0 && text.Length > prefix.Length;
+                if (partial)
+                    length = prefix.Length;
                 if (length < Math.Max(64, minimumLength))
                     return 0;
                 var content = text.Slice(0, length);
                 int count = content.Count(colon);
-                if (count is < 4 or > 4096)
+                if (count < 4)
                     return 0;
                 int hint = Math.Min(count, content.Count(quote) / 2);
-                return hint >= 4 ? hint : 0;
+                if (partial)
+                {
+                    // The remaining document may contain other objects. Limit extrapolation to four
+                    // windows, and only when the first window already suggests a substantial map.
+                    if (hint < 512)
+                        return 0;
+                    int windows = Math.Min(4, 1 + (text.Length - 1) / probeLimit);
+                    hint *= windows;
+                }
+                return hint >= 4 ? Math.Min(4096, hint) : 0;
             }
         }
 #endif

@@ -388,16 +388,19 @@ public static partial class LuminPackMarshal
     /// <param name="view">The newly linked dictionary.</param>
     /// <param name="count">The validated entry count.</param>
     /// <param name="published">Whether the entries are already visible to the caller.</param>
+    /// <param name="allowPartialSample">Whether a shared half can admit an initial index after a full private rebuild.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void RememberStringMapIndex<TValue>(DictionaryView<string, TValue> view, int count, bool published = false)
+    private static void RememberStringMapIndex<TValue>(DictionaryView<string, TValue> view, int count, bool published = false,
+        bool allowPartialSample = false)
     {
         if (view._comparer is null || view._buckets is not { Length: > 0 and <= 8192 } ||
             view._entries is not { } entries || entries.Length < count)
             return;
         ref var first = ref GetNotNullArrayReference(entries);
+        bool requireRepeat = published && !allowPartialSample;
         // Independent samples let one half change without discarding matches in the other half.
         if (!ObserveStringKeySample(count, first.HashCode, Unsafe.Add(ref first, count / 4).HashCode,
-            Unsafe.Add(ref first, count / 2).HashCode, Unsafe.Add(ref first, count - 1).HashCode, published))
+            Unsafe.Add(ref first, count / 2).HashCode, Unsafe.Add(ref first, count - 1).HashCode, requireRepeat))
             return;
         // A repeated order can replace a compatible live index. A recurring sample can
         // seed an empty or incompatible weak slot from a fully checked private dictionary.
@@ -411,7 +414,7 @@ public static partial class LuminPackMarshal
             if (length > 64 || (chars += length) > 65536)
                 return;
         }
-        if (!ObserveStringKeyOrder(sequence, count, view._buckets.Length, view._comparer, published))
+        if (!ObserveStringKeyOrder(sequence, count, view._buckets.Length, view._comparer, requireRepeat))
             return;
         if (published)
         {
