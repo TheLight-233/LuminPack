@@ -855,7 +855,8 @@ internal static partial class SerializerIssueRegression
         var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path,
             "LuminPackWriter.RecordRoom", "LuminPackReader.TryReadTrackedVersion",
-            "LuminPackWriter.EnsureSufficientStack", "LuminPackReader.EnsureSufficientStack"));
+            "LuminPackWriter.EnsureSufficientStack", "LuminPackReader.EnsureSufficientStack",
+            "LuminPackReader.ReadReferenceHeader"));
         foreach (bool available in new[] { true, false })
         {
             var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
@@ -866,6 +867,9 @@ internal static partial class SerializerIssueRegression
                     generated.Contains("reader.EnsureSufficientStack();", StringComparison.Ordinal) != available ||
                     !available && !generated.Contains("LuminPackExceptionHelper.EnsureSufficientStack();", StringComparison.Ordinal))
                     throw new InvalidOperationException("Recursive binary entries must select an available stack guard.");
+                if (generated.Contains("reader.ReadReferenceHeader(out uint id)", StringComparison.Ordinal) != available ||
+                    !available && !generated.Contains("reader.ReadVarIntUInt32()", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Reference reads must use the available Core header contract.");
                 if (generated.Contains(".TryReadTrackedVersion(", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("The tracked definition reader must follow the referenced Core API.");
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||

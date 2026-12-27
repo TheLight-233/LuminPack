@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
@@ -491,6 +492,74 @@ public sealed class ReferenceTrackedCollectionTest
             var shell = Assert.IsType<Link>(state.GetObjectReference(0));
             Assert.Equal(21, shell.Value);
             Assert.Null(shell.Next);
+        }
+    }
+
+    /// <summary>Checks marker and id widths, exact tails, failed conversions and lazy reference state.</summary>
+    [Fact]
+    public void ReferenceHeadersMatchComponentReads()
+    {
+        byte[] bytes = [19, 0, 0, 157, 255, 1, 0, 8, 2, 0, 0];
+        foreach (bool hasState in new[] { false, true })
+        {
+            for (int marker = 0; marker <= byte.MaxValue; marker++)
+            {
+                bytes[1] = (byte)marker;
+                bytes[2] = 127;
+                Compare(bytes, hasState);
+            }
+            foreach (byte marker in new byte[] { 0, 249, LuminPackCode.ReferenceId, LuminPackCode.NullObject })
+            {
+                bytes[1] = marker;
+                for (int tag = 0; tag <= byte.MaxValue; tag++)
+                {
+                    bytes[2] = (byte)tag;
+                    Compare(bytes, hasState);
+                    if (tag is 0 or 127 or >= 128 and <= 135)
+                        for (int end = 1; end < bytes.Length; end++)
+                            Compare(bytes.AsSpan(0, end), hasState);
+                }
+            }
+        }
+
+        // Keep invalid cursors inside the backing array so only the reader window is out of bounds.
+        byte[] storage = new byte[20];
+        foreach (int position in new[] { -4, -1, 8, 9 })
+        {
+            var expected = Decode(storage.AsSpan(4, 8), true, false, position);
+            Assert.NotNull(expected.Error);
+            Assert.Equal(position, expected.Position);
+            Assert.Equal(expected, Decode(storage.AsSpan(4, 8), true, true, position));
+        }
+
+        static void Compare(ReadOnlySpan<byte> input, bool hasState) =>
+            Assert.Equal(Decode(input, hasState, false), Decode(input, hasState, true));
+
+        static (byte Marker, uint Id, int Position, bool State, Type? Error, string? Message) Decode(
+            ReadOnlySpan<byte> input, bool hasState, bool combined, int position = 1)
+        {
+            var reader = new LuminPackReader(ref input, hasState ? new LuminPackReaderOptionalState() : null);
+            reader.Cursor = ref System.Runtime.CompilerServices.Unsafe.Add(ref reader.Cursor, position);
+            try
+            {
+                uint id = 0;
+                byte marker;
+                if (combined)
+                    marker = reader.ReadReferenceHeader(out id);
+                else if (reader.TryReadObjectHead(out marker))
+                {
+                    if (marker > LuminPackCode.ReferenceId)
+                        throw new FormatException("Invalid object reference header.");
+                    if (marker == LuminPackCode.ReferenceId)
+                        _ = reader.OptionState;
+                    id = reader.ReadVarIntUInt32();
+                }
+                return (marker, id, reader.Position, reader.Options != null, null, null);
+            }
+            catch (Exception error)
+            {
+                return (0, 0, reader.Position, reader.Options != null, error.GetType(), error.Message);
+            }
         }
     }
 

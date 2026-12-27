@@ -138,6 +138,66 @@ namespace LuminPack.Core
             }
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Reads the marker and tagged identifier of a tracked object.</summary>
+        /// <param name="id">The definition or back reference id, or zero for null.</param>
+        /// <returns>The null marker, reference marker or member count.</returns>
+        /// <remarks>A back reference always leaves the reference context initialized.</remarks>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public byte ReadReferenceHeader(out uint id)
+        {
+            // The two common id forms fit in four bytes including the marker. Only consume
+            // the selected form. A short tail falls back to the original component checks.
+            ref byte first = ref Cursor;
+            long room = (long)Unsafe.ByteOffset(ref first, ref _boundary.End);
+            if (room >= 4 && room <= _buffer.Length)
+            {
+                byte marker = first;
+                if (marker <= LuminPackCode.ReferenceId && _options != null)
+                {
+                    uint tag = Unsafe.Add(ref first, 1);
+                    if (tag <= VarIntCodes.MaxSingleValue)
+                    {
+                        Cursor = ref Unsafe.Add(ref first, 2);
+                        id = tag;
+                        return marker;
+                    }
+                    if (tag == unchecked((byte)VarIntCodes.UInt16))
+                    {
+                        Cursor = ref Unsafe.Add(ref first, 4);
+                        id = Read<ushort>(ref Unsafe.Add(ref first, 2));
+                        return marker;
+                    }
+                }
+                else if (marker == LuminPackCode.NullObject)
+                {
+                    AdvanceValidated(1);
+                    id = 0;
+                    return marker;
+                }
+            }
+            var result = ReadReferenceHeaderSlow();
+            id = result.Id;
+            return result.Marker;
+        }
+
+        /// <summary>Reads a tracked header with the original error positions and implicit state ownership.</summary>
+        /// <returns>The original object marker and its decoded id, or zero for null.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private (byte Marker, uint Id) ReadReferenceHeaderSlow()
+        {
+            if (!TryReadObjectHead(out byte marker))
+                return (marker, 0);
+            if (marker > LuminPackCode.ReferenceId)
+                LuminPackExceptionHelper.ThrowFormatException("Invalid object reference header.");
+            // A back reference requests state before consuming its id, even on malformed input.
+            if (marker == LuminPackCode.ReferenceId)
+                _ = OptionState;
+            return (marker, ReadVarIntUInt32());
+        }
+#endif
+
         /// <summary>Reads var int u int32 from the current input.</summary>
         /// <returns>The result of the operation.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

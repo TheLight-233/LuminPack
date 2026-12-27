@@ -105,6 +105,7 @@ internal static class GeneratorOptionsFactory
             concurrentDictionaryRefill: FormatterConcurrentTraits.HasConcurrentDictionaryRefill(compilation),
             concurrentDictionaryRefillCleanup: FormatterConcurrentTraits.HasConcurrentDictionaryRefillCleanup(compilation),
             concurrentStackSeed: FormatterConcurrentTraits.HasConcurrentStackSeed(compilation),
+            referenceHeader: net8 && !unity && HasReferenceHeader(compilation),
             binaryStackGuard: net8 && !unity && HasStackGuard(compilation, "LuminPack.Core.LuminPackReader") &&
                 HasStackGuard(compilation, "LuminPack.Core.LuminPackWriter"),
             binaryStringPairReader: net8 && !unity && HasBinaryStringPairReader(compilation),
@@ -224,6 +225,16 @@ internal static class GeneratorOptionsFactory
                 method.Parameters[2].RefKind == RefKind.None && method.Parameters[2].Type.SpecialType == SpecialType.System_Int32 &&
                 method.Parameters[3].RefKind == RefKind.None && method.Parameters[3].Type.SpecialType == SpecialType.System_Int32) == true;
     }
+
+    /// <summary>Checks for the exact binary reference header signature on the referenced Core.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the checked instance call returning a marker and an id can bind.</returns>
+    private static bool HasReferenceHeader(Compilation compilation) =>
+        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("ReadReferenceHeader")
+            .OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 0 &&
+                method.DeclaredAccessibility == Accessibility.Public && !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
+                method.ReturnType.SpecialType == SpecialType.System_Byte && method.Parameters.Length == 1 &&
+                method.Parameters[0].RefKind == RefKind.Out && method.Parameters[0].Type.SpecialType == SpecialType.System_UInt32) == true;
 
     /// <summary>Checks whether a binary state can validate a recursive frame directly.</summary>
     /// <param name="compilation">The compilation referencing Core.</param>

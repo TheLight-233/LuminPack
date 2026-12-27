@@ -107,9 +107,26 @@ internal static class CircleBinaryEmitter
             body.Add("if (reader.PeekInput(1, out _) == " + reference + ")");
             body.Add("{");
             body.Add("reader.Advance(1);");
-            ReadBackReference(model, w, body, compact: false);
+            ReadBackReference(model, w, body);
             body.Add("}");
             body.Add(record + "(ref reader, ref value);");
+            return body;
+        }
+
+        if (model.ReferenceHeader)
+        {
+            body.Add("byte marker = reader.ReadReferenceHeader(out uint id);");
+            body.Add("if (marker == " + reference + ")");
+            body.Add("{");
+            // Both header paths obtain the reference state before decoding a back reference.
+            ReadBackReference(model, w, body, "reader.Options!.GetObjectReference(id)");
+            body.Add("}");
+            body.Add("if (marker == " + w.A("LuminPackCode") + ".NullObject)");
+            body.Add("{");
+            body.Add("value = null;");
+            body.Add("return;");
+            body.Add("}");
+            body.Add(record + "(ref reader, ref value, id);");
             return body;
         }
 
@@ -141,7 +158,7 @@ internal static class CircleBinaryEmitter
         body.Add("id = " + next + ";");
         body.Add("if (first == " + reference + ")");
         body.Add("{");
-        ReadBackReference(model, w, body, compact: true);
+        ReadBackReference(model, w, body, "references.GetObjectReference(id)");
         body.Add("}");
         body.Add("}");
         body.Add("else");
@@ -154,10 +171,10 @@ internal static class CircleBinaryEmitter
     /// <param name="model">The expected tracked type.</param>
     /// <param name="w">The source writer.</param>
     /// <param name="body">The receiving header.</param>
-    /// <param name="compact">Whether the complete pair and reference state are available.</param>
-    private static void ReadBackReference(PayloadRenderModel model, CodeWriter w, List<string> body, bool compact)
+    /// <param name="lookup">The identity lookup for an already decoded id or the component reader.</param>
+    private static void ReadBackReference(PayloadRenderModel model, CodeWriter w, List<string> body,
+        string lookup = "reader.OptionState.GetObjectReference(reader.ReadVarIntUInt32())")
     {
-        string lookup = compact ? "references.GetObjectReference(id)" : "reader.OptionState.GetObjectReference(reader.ReadVarIntUInt32())";
         body.Add("var resolved = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + model.GlobalName + ">(" + lookup + ");");
         body.Add("if (!global::System.Object.ReferenceEquals(value, resolved)) value = resolved;");
         body.Add("return;");
@@ -179,7 +196,7 @@ internal static class CircleBinaryEmitter
         {
             body.Add("if (marker == " + w.A("LuminPackCode") + ".ReferenceId)");
             body.Add("{");
-            ReadBackReference(model, w, body, compact: false);
+            ReadBackReference(model, w, body);
             body.Add("}");
         }
         body.Add("if (marker > 249)");

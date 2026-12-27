@@ -124,7 +124,8 @@ internal static class RenderModelFactory
             stringPairs: !json && record?.StringPairs == true, collectionBase: record?.CollectionBase?.Type!,
             requiredConstruction: model.RequiredConstruction, protobuf: json ? null : model.Policy.Protobuf,
             protobufUnknown: json ? null : model.Policy.ProtobufUnknown, unity: options.Unity,
-            binaryStackGuard: !json && options.BinaryStackGuard && record?.Recursive == true);
+            binaryStackGuard: !json && options.BinaryStackGuard && record?.Recursive == true,
+            referenceHeader: !json && model.Policy.TrackReferences && options.ReferenceHeader);
     }
 
     /// <summary>Maps a Union root when its declared profile, slots, cases and framing are the ones the direct Union emitters
