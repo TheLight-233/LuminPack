@@ -62,6 +62,23 @@ internal struct LuminPackVersionRegistry
         return false;
     }
 
+    /// <summary>Checks whether the cached ordinal still belongs to this owner and schema in the active scope.</summary>
+    /// <param name="schema">The schema identity to find.</param>
+    /// <param name="owner">The generated descriptor owner.</param>
+    /// <returns>The last matching ordinal or minus one when a full lookup is required.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal readonly int LastWriter(ulong schema, LuminPackVersionMapCache owner)
+    {
+        int last = _lastWriterMatch - 1;
+        if ((uint)last < (uint)_count)
+        {
+            ref var entry = ref _entries![last];
+            if (entry.Schema == schema && ReferenceEquals(entry.Owner, owner))
+                return last;
+        }
+        return -1;
+    }
+
     /// <summary>Finds an active registration by exact schema and table.</summary>
     /// <param name="schema">The schema identity to find.</param>
     /// <param name="owner">The generated descriptor owner.</param>
@@ -72,13 +89,9 @@ internal struct LuminPackVersionRegistry
     {
         if (_count == 0)
             return -1;
-        int last = _lastWriterMatch - 1;
-        if ((uint)last < (uint)_count)
-        {
-            ref var entry = ref _entries![last];
-            if (entry.Schema == schema && ReferenceEquals(entry.Owner, owner))
-                return last;
-        }
+        int last = LastWriter(schema, owner);
+        if (last >= 0)
+            return last;
         int ordinal = FindUncached(schema, owner, descriptors);
         if (ordinal >= 0)
             _lastWriterMatch = ordinal + 1;

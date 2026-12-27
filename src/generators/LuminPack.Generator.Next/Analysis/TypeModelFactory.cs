@@ -3510,11 +3510,12 @@ internal static partial class TypeModelFactory
                 FormatterRuntimeTraits.HasVersionPair(_compilation)
                 ? TryVersionPair(type, storage, memberTypes, members, fields, descriptors, runtimeContracts)
                 : null;
+            bool tracked = policy.TrackReferences && Options.Net8 && !Options.Unity && !derived &&
+                type.BaseType?.SpecialType == SpecialType.System_Object && type.StaticConstructors.IsEmpty;
             return new VersionSchemaModel(schema, descriptors, runtimeContracts, nameKeys, entries, legacyContracts, tempTypes,
                 VersionLayout(type), layoutFields, oldNames, fixedNullable, pair,
-                trackedWindow: policy.TrackReferences && Options.Net8 && !Options.Unity && !derived &&
-                    type.BaseType?.SpecialType == SpecialType.System_Object && type.StaticConstructors.IsEmpty &&
-                    FormatterRuntimeTraits.HasTrackedVersionWindow(_compilation));
+                trackedWindow: tracked && FormatterRuntimeTraits.HasTrackedVersionWindow(_compilation),
+                trackedWriter: tracked && FormatterRuntimeTraits.HasTrackedVersionWriter(_compilation));
         }
 
         /// <summary>Proves the open table for a common closed generic record without changing either writer.</summary>

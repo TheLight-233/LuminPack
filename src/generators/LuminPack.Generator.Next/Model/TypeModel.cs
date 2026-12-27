@@ -165,6 +165,9 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <summary>Whether this tracked class and the referenced runtime permit a short version window.</summary>
     internal readonly bool TrackedWindow;
 
+    /// <summary>Whether Core can write the short tracked version header for a proven UTF-16 record.</summary>
+    internal readonly bool TrackedWriter;
+
     /// <summary>The proven open declaration contract for this observed closed specialization.</summary>
     internal readonly VersionPairCandidate? Pair;
 
@@ -189,10 +192,12 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <param name="oldNames">The former member names.</param>
     /// <param name="fixedNullable">The members with a fixed-width nullable representation.</param>
     /// <param name="pair">The proven open contract for a distinct closed specialization.</param>
+    /// <param name="trackedWriter">Whether the writer can reserve a complete short tracked record.</param>
     /// <param name="trackedWindow">Whether the short tracked record probe is available for this class.</param>
     internal VersionSchemaModel(string schema, ulong[] descriptors, bool[] runtimeContracts, uint[][] nameKeys,
         string[] fieldEntries, string?[] legacyContracts, string[] tempTypes, string layout, string[] layoutFields,
-        string[][] oldNames, bool[] fixedNullable, VersionPairCandidate? pair = null, bool trackedWindow = false)
+        string[][] oldNames, bool[] fixedNullable, VersionPairCandidate? pair = null, bool trackedWindow = false,
+        bool trackedWriter = false)
     {
         Schema = schema;
         Descriptors = descriptors;
@@ -206,13 +211,15 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
         OldNames = oldNames;
         FixedNullable = fixedNullable;
         TrackedWindow = trackedWindow;
+        TrackedWriter = trackedWriter;
         Pair = pair;
     }
 
     /// <inheritdoc/>
     public bool Equals(VersionSchemaModel? other) => ReferenceEquals(this, other) || other != null && Schema == other.Schema &&
         Layout == other.Layout && Descriptors.SequenceEqual(other.Descriptors) && RuntimeContracts.SequenceEqual(other.RuntimeContracts) &&
-        TrackedWindow == other.TrackedWindow && FixedNullable.SequenceEqual(other.FixedNullable) && FieldEntries.SequenceEqual(other.FieldEntries) &&
+        TrackedWindow == other.TrackedWindow && TrackedWriter == other.TrackedWriter &&
+        FixedNullable.SequenceEqual(other.FixedNullable) && FieldEntries.SequenceEqual(other.FieldEntries) &&
         LegacyContracts.SequenceEqual(other.LegacyContracts) &&
         TempTypes.SequenceEqual(other.TempTypes) && LayoutFields.SequenceEqual(other.LayoutFields) &&
         Equals(Pair, other.Pair) && SameGroups(NameKeys, other.NameKeys) && SameGroups(OldNames, other.OldNames);

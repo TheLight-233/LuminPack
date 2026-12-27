@@ -8,6 +8,39 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackWriter
 {
+#if NET8_0_OR_GREATER
+    /// <summary>Writes a tracked UTF-16 definition header for an exact active schema when the entire record fits.</summary>
+    /// <param name="members">The first-occurrence member count.</param>
+    /// <param name="id">The already assigned reference id.</param>
+    /// <param name="schema">The schema identity from the generated descriptor table.</param>
+    /// <param name="cache">The generated descriptor owner.</param>
+    /// <param name="width">The complete field width, including each string length prefix.</param>
+    /// <returns>True with the cursor at the first field, or false without changing the writer or the registry.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryWriteTrackedUtf16Version(byte members, uint id, ulong schema, LuminPackVersionMapCache cache, long width)
+    {
+        // One member marker, up to three id bytes and three bytes for a short registration.
+        // Check the physical window and record threshold before publishing any header byte.
+        if (Unsafe.SizeOf<IntPtr>() != 8 || id > ushort.MaxValue || (ulong)width > int.MaxValue - 7 ||
+            _options is not { } state || (ulong)(uint)Position + (uint)width + 7 > (uint)_buffer.Length ||
+            RecordDistance() < width + 7)
+            return false;
+        int ordinal = state.VersionRegistry.LastWriter(schema, cache);
+        if ((uint)ordinal >= 128)
+            return false;
+
+        ref byte cursor = ref Current;
+        cursor = members;
+        ref byte header = ref StoreVarInt(ref Unsafe.Add(ref cursor, 1), id);
+        header = LuminPackVersionRecord.Marker;
+        Unsafe.Add(ref header, 1) = (byte)(LuminPackVersionRecord.Short | default(LuminPackUtf16LengthOptions).BinaryProfile);
+        Unsafe.Add(ref header, 2) = (byte)ordinal;
+        Cursor = ref Unsafe.Add(ref header, 3);
+        return true;
+    }
+#endif
+
     /// <summary>Writes the complete descriptor table or references its ordinal in the current operation.</summary>
     /// <typeparam name="TOptions">The selected binary string profile.</typeparam>
     /// <param name="schema">The generated identity of the descriptor table.</param>

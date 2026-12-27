@@ -40,6 +40,24 @@ internal static class FormatterRuntimeTraits
             method.Parameters[2].RefKind == RefKind.Out && method.Parameters[2].Type.SpecialType == SpecialType.System_UInt32) == true;
     }
 
+    /// <summary>Checks for the writer's short tracked UTF-16 version header.</summary>
+    /// <param name="compilation">The consumer's referenced Core metadata.</param>
+    /// <returns>Whether the generated record can reserve the header and its complete payload together.</returns>
+    internal static bool HasTrackedVersionWriter(Compilation compilation)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        var cache = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackVersionMapCache");
+        return cache != null && writer?.GetMembers("TryWriteTrackedUtf16Version").OfType<IMethodSymbol>().Any(method =>
+            !method.IsStatic && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public &&
+            !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.Parameters.Length == 5 && method.Parameters.All(p => p.RefKind == RefKind.None) &&
+            method.Parameters[0].Type.SpecialType == SpecialType.System_Byte &&
+            method.Parameters[1].Type.SpecialType == SpecialType.System_UInt32 &&
+            method.Parameters[2].Type.SpecialType == SpecialType.System_UInt64 &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[3].Type, cache) &&
+            method.Parameters[4].Type.SpecialType == SpecialType.System_Int64) == true;
+    }
+
     /// <summary>Checks whether the referenced version cache can publish an exact alternate table marker.</summary>
     /// <param name="compilation">The consumer's referenced Core metadata.</param>
     /// <returns>Whether the paired cache and its mapped result are available.</returns>

@@ -547,6 +547,18 @@ internal static partial class SerializerIssueRegression
                         throw new Exception("A tracked definition bypassed its descriptor map.");
                     var latest = new EarlierLabel { Key = 17, Name = "next" };
                     bytes = LuminPackSerializer.Serialize(new[] { earlier, latest, earlier });
+                    if (!bytes.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<EarlierLabel[], ObservingProfile>(new[] { earlier, latest, earlier })))
+                        throw new Exception("Short tracked version bytes differ from the component writer.");
+                    var rows = new TrackedLabel[135];
+                    for (int i = 0; i < rows.Length; i++)
+                        rows[i] = new TrackedLabel { Name = i % 2 == 0 ? null : "name", Key = 71L - i,
+                            Text = i % 3 == 0 ? "" : "\u03bb", State = Flag.Ready };
+                    rows[133] = rows[127];
+                    rows[134] = rows[128];
+                    byte[] actualRows = LuminPackSerializer.Serialize(rows);
+                    byte[] expectedRows = LuminPackSerializer.Serialize<TrackedLabel[], ObservingProfile>(rows);
+                    if (!actualRows.AsSpan().SequenceEqual(expectedRows))
+                        throw new Exception("Short UTF-16 records changed a marker, id, ordinal or field.");
                     var mapped = LuminPackSerializer.Deserialize<TrackedLabel[]>(bytes);
                     if (mapped[1].Key != latest.Key || mapped[1].Name != latest.Name || mapped[1].Text != null ||
                         !ReferenceEquals(mapped[0], mapped[2]) || ReferenceEquals(mapped[0], mapped[1]))
@@ -665,6 +677,12 @@ internal static partial class SerializerIssueRegression
                 !tracked.Contains("ClaimReference(id,", StringComparison.Ordinal) ||
                 !tracked.Contains("ReadOther(ref reader, ref value, record)", StringComparison.Ordinal))
                 throw new InvalidOperationException("Expected claimed receiver staging with a mapped and custom profile fallback.");
+            if (!tracked.Contains("TryWriteTrackedUtf16Version(", StringComparison.Ordinal) ||
+                !tracked.Contains("WriteVersionDefinition", StringComparison.Ordinal) ||
+                !tracked.Contains("WriteVersionRecord<", StringComparison.Ordinal) ||
+                files.Any(text => text.Contains("struct TrackedPropertyFormatter", StringComparison.Ordinal) &&
+                    text.Contains("TryWriteTrackedUtf16Version(", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Expected direct tracked writes with an exact profile and a full descriptor fallback.");
             if (!tracked.Contains("TryReadTrackedVersion(", StringComparison.Ordinal) ||
                 !tracked.Contains("ClaimReference(number, receiver)", StringComparison.Ordinal) ||
                 !tracked.Contains("AddObjectReference(number, receiver)", StringComparison.Ordinal) ||
@@ -856,7 +874,7 @@ internal static partial class SerializerIssueRegression
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path,
             "LuminPackWriter.RecordRoom", "LuminPackReader.TryReadTrackedVersion",
             "LuminPackWriter.EnsureSufficientStack", "LuminPackReader.EnsureSufficientStack",
-            "LuminPackReader.ReadReferenceHeader"));
+            "LuminPackReader.ReadReferenceHeader", "LuminPackWriter.TryWriteTrackedUtf16Version"));
         foreach (bool available in new[] { true, false })
         {
             var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
@@ -870,6 +888,8 @@ internal static partial class SerializerIssueRegression
                 if (generated.Contains("reader.ReadReferenceHeader(out uint id)", StringComparison.Ordinal) != available ||
                     !available && !generated.Contains("reader.ReadVarIntUInt32()", StringComparison.Ordinal))
                     throw new InvalidOperationException("Reference reads must use the available Core header contract.");
+                if (generated.Contains(".TryWriteTrackedUtf16Version(", StringComparison.Ordinal) != available)
+                    throw new InvalidOperationException("The short definition writer must follow the referenced Core API.");
                 if (generated.Contains(".TryReadTrackedVersion(", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("The tracked definition reader must follow the referenced Core API.");
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||

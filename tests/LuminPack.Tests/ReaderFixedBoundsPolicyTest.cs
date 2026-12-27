@@ -132,6 +132,59 @@ public class ReaderFixedBoundsPolicyTest
         }
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Checks active owner, ordinal, capacity and rollback before publishing a short definition.</summary>
+    [Fact]
+    public void TrackedVersionHeaderRequiresAnExactActiveOwnerAndRoom()
+    {
+        var cache = CreateVersionCache();
+        var other = CreateVersionCache();
+        byte[] descriptors = new byte[8];
+        ulong schema = LuminPackVersionRecord.ComputeSchema(descriptors);
+        var state = new LuminPackWriterOptionalState();
+        Span<byte> storage = new byte[256];
+        var owner = new LuminPackWriter(ref storage, state);
+        int outer = owner.EnterVersionScope();
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 0, schema, cache, 4));
+        Assert.Equal(0, owner.Position);
+        owner.WriteVersionRecord<LuminPackDefaultOptions>(schema, descriptors, cache);
+        int offset = owner.Position;
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 0, schema, other, 4));
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 0, schema ^ 1UL, cache, 4));
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 65536, schema, cache, 4));
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 0, schema, cache, -1));
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 0, schema, cache, long.MaxValue));
+        Assert.Equal(offset, owner.Position);
+        Assert.Equal(outer + 1, owner.EnterVersionScope());
+
+        foreach (uint id in new uint[] { 0, 127, 128, ushort.MaxValue })
+        {
+            Span<byte> expected = new byte[32];
+            var reference = new LuminPackWriter(ref expected, state);
+            reference.WriteObjectHeader(1);
+            reference.WriteVarInt(id);
+            reference.WriteVersionRecord<LuminPackDefaultOptions>(schema, descriptors, cache);
+            for (int length = 0; length <= 12; length++)
+            {
+                byte[] bytes = Enumerable.Repeat((byte)0xAE, 16).ToArray();
+                var window = bytes.AsSpan(1, length);
+                var writer = new LuminPackWriter(ref window, state);
+                bool hit = writer.TryWriteTrackedUtf16Version(1, id, schema, cache, 4);
+                Assert.Equal(IntPtr.Size == 8 && length >= 11, hit);
+                Assert.Equal(hit ? reference.Position : 0, writer.Position);
+                Assert.True(window[..writer.Position].SequenceEqual(expected[..writer.Position]));
+                Assert.Equal(0xAE, bytes[0]);
+                Assert.False(bytes.AsSpan(1 + writer.Position).ContainsAnyExcept((byte)0xAE));
+            }
+        }
+
+        owner.ExitVersionScope(outer);
+        Assert.False(owner.TryWriteTrackedUtf16Version(1, 0, schema, cache, 4));
+        Assert.Equal(offset, owner.Position);
+        Assert.Equal(outer, owner.EnterVersionScope());
+    }
+#endif
+
     /// <summary>Checks the hashed registry, multibyte ordinals and rollback below the small-table boundary.</summary>
     [Fact]
     public void VersionScopesRollBackHashedRegistrations()
@@ -153,6 +206,10 @@ public class ReaderFixedBoundsPolicyTest
             writer.WriteVersionRecord<LuminPackDefaultOptions>(model.Schema, model.Descriptors, model.Cache);
         var last = models[^1];
         int extendedPosition = writer.Position;
+#if NET8_0_OR_GREATER
+        Assert.False(writer.TryWriteTrackedUtf16Version(1, 1, last.Schema, last.Cache, 4));
+        Assert.Equal(extendedPosition, writer.Position);
+#endif
         writer.WriteVersionRecord<LuminPackDefaultOptions>(last.Schema, last.Descriptors, last.Cache);
         Assert.True(output.Slice(extendedPosition, 4).SequenceEqual(new byte[] { 251, 0x52, 0x80, 0x01 }));
         writer.ExitVersionScope(scope);
@@ -162,6 +219,13 @@ public class ReaderFixedBoundsPolicyTest
         int outsidePosition = writer.Position;
         writer.WriteVersionRecord<LuminPackDefaultOptions>(retained.Schema, retained.Descriptors, retained.Cache);
         Assert.True(output.Slice(outsidePosition, 3).SequenceEqual(new byte[] { 251, 0x52, 7 }));
+#if NET8_0_OR_GREATER
+        Span<byte> scratch = new byte[17];
+        var sibling = new LuminPackWriter(ref scratch, writer.OptionState);
+        Assert.Equal(IntPtr.Size == 8, sibling.TryWriteTrackedUtf16Version(1, 127, retained.Schema, retained.Cache, 4));
+        if (IntPtr.Size == 8)
+            Assert.True(scratch[..5].SequenceEqual(new byte[] { 1, 127, 251, 0x52, 7 }));
+#endif
         outsidePosition = writer.Position;
         writer.WriteVersionRecord<LuminPackDefaultOptions>(last.Schema, last.Descriptors, last.Cache);
         Assert.Equal(0x42, output[outsidePosition + 1]);

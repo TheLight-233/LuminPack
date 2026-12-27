@@ -307,6 +307,23 @@ internal static partial class BinaryEmitter
         body.Add("");
     }
 
+    /// <summary>Builds the exact-owner short record with the original definition as its fallback.</summary>
+    /// <param name="model">A direct tracked record with scalar or UTF-16 fields.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="fallback">The complete existing definition writer.</param>
+    /// <returns>The short writer and its fallback call.</returns>
+    private static List<string> TrackedVersionWriteBody(PayloadRenderModel model, CodeWriter w, string fallback)
+    {
+        var body = new List<string> { "var value = input;" };
+        int texts = model.Members.Count(m => m.Kind == RenderMemberKind.Text);
+        int bytes = model.Members.Where(m => m.IsFixed).Sum(m => m.Size);
+        AddVersionWindow(model, w, body, 0, model.Members.Length, bytes, texts,
+            GeneratedHelperNames.Resolve(model.GlobalName, model.Version.Schema));
+        body.Add("else");
+        body.Add("\t" + fallback + "(ref writer, input, reference);");
+        return body;
+    }
+
     /// <summary>Captures the text snapshots, proves the complete run and emits its reserved stores.</summary>
     /// <param name="model">The versioned payload.</param>
     /// <param name="w">The source writer.</param>
@@ -315,7 +332,9 @@ internal static partial class BinaryEmitter
     /// <param name="end">The exclusive end of the run.</param>
     /// <param name="bytes">The sum of the fixed descriptor widths.</param>
     /// <param name="textCount">The number of string fields in the run.</param>
-    private static void AddVersionWindow(PayloadRenderModel model, CodeWriter w, List<string> body, int first, int end, int bytes, int textCount)
+    /// <param name="trackedSchema">The generated descriptor owner for a complete tracked definition, or null for a field run.</param>
+    private static void AddVersionWindow(PayloadRenderModel model, CodeWriter w, List<string> body, int first, int end, int bytes, int textCount,
+        string trackedSchema = null)
     {
         var schema = model.Version;
         var members = model.Members;
@@ -346,27 +365,37 @@ internal static partial class BinaryEmitter
             body.Add("string? " + capture + " = value." + members[index].Name + ";");
             widths.Add("(" + capture + " is null ? 0L : 2L * " + capture + ".Length)");
         }
-        body.Add("if (writer.TryGetObjectRecordRoom(" + string.Join(" && ", guards.Distinct(StringComparer.Ordinal)) +
-            ", out int room) && room >= " + string.Join(" + ", widths) + ")");
+        string guard = string.Join(" && ", guards.Distinct(StringComparer.Ordinal));
+        string widthExpression = string.Join(" + ", widths);
+        if (trackedSchema == null)
+            body.Add("if (writer.TryGetObjectRecordRoom(" + guard + ", out int room) && room >= " + widthExpression + ")");
+        else
+            body.Add("if (" + guard + " && writer.TryWriteTrackedUtf16Version(" + VersionNumber(members.Length) +
+                ", (uint)reference, " + trackedSchema + ".Schema, " + trackedSchema + ".Cache, " + widthExpression + "))");
         body.Add("{");
         body.Add("ref byte cursor = ref writer.Cursor;");
-        for (int index = first; index < end; index++)
+        if (trackedSchema != null && textCount == 0)
+            WriteFixedPrefix(members, end - 1, w, body, "value", "cursor", null);
+        else
         {
-            var member = members[index];
-            if (schema.Width(index) == 254)
-                body.Add("cursor = ref " + (shareText ? "WriteText(ref writer, " : "writer.WriteReservedRecordString<" + profile + ">(") +
-                    "ref cursor, text" + VersionNumber(index) + ");");
-            else if (schema.FixedNullable[index])
+            for (int index = first; index < end; index++)
             {
-                string type = member.NativeNullablePayload;
-                string capture = "optional" + VersionNumber(index);
-                body.Add("var " + capture + " = value." + member.Name + ";");
-                body.Add("cursor = ref " + writer + ".WriteReservedNullable<" + type + ">(ref cursor, " + capture + ");");
-                body.Add("if (!" + capture + ".HasValue)");
-                body.Add("\tcursor = ref " + writer + ".WriteReserved<" + type + ">(ref cursor, default(" + type + "));");
+                var member = members[index];
+                if (schema.Width(index) == 254)
+                    body.Add("cursor = ref " + (shareText ? "WriteText(ref writer, " : "writer.WriteReservedRecordString<" + profile + ">(") +
+                        "ref cursor, text" + VersionNumber(index) + ");");
+                else if (schema.FixedNullable[index])
+                {
+                    string type = member.NativeNullablePayload;
+                    string capture = "optional" + VersionNumber(index);
+                    body.Add("var " + capture + " = value." + member.Name + ";");
+                    body.Add("cursor = ref " + writer + ".WriteReservedNullable<" + type + ">(ref cursor, " + capture + ");");
+                    body.Add("if (!" + capture + ".HasValue)");
+                    body.Add("\tcursor = ref " + writer + ".WriteReserved<" + type + ">(ref cursor, default(" + type + "));");
+                }
+                else
+                    body.Add("cursor = ref " + writer + ".WriteReserved<" + member.Scalar + ">(ref cursor, value." + member.Name + ");");
             }
-            else
-                body.Add("cursor = ref " + writer + ".WriteReserved<" + member.Scalar + ">(ref cursor, value." + member.Name + ");");
         }
         body.Add("writer.Cursor = ref cursor;");
         body.Add("}");
@@ -603,9 +632,15 @@ internal static partial class BinaryEmitter
     /// <summary>Checks the fields that can be consumed without nested scopes or observable user code.</summary>
     /// <param name="model">The receiving record.</param>
     /// <returns>Whether the isolated state reader can try the short positional form.</returns>
-    private static bool CanReadTrackedVersion(PayloadRenderModel model)
+    private static bool CanReadTrackedVersion(PayloadRenderModel model) =>
+        model.Version?.TrackedWindow == true && HasDirectVersionFields(model);
+
+    /// <summary>Checks that every field has the same direct representation as its descriptor.</summary>
+    /// <param name="model">The tracked version contract.</param>
+    /// <returns>Whether the record can use an exact, active schema.</returns>
+    private static bool HasDirectVersionFields(PayloadRenderModel model)
     {
-        if (model.Version?.TrackedWindow != true || model.Recursive || model.Rejection != null ||
+        if (model.Recursive || model.Rejection != null ||
             model.Limits?.Explicit == true || model.Redirect != null || !CircleBinaryEmitter.PlainReceiver(model) ||
             model.Members.Length is 0 or > VersionWindowInlineLimit || OutlineVersionStrings(model))
             return false;

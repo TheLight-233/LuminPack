@@ -730,7 +730,16 @@ internal static partial class BinaryEmitter
                     CircleBinaryEmitter.PrependNewHeader(model, record, room);
                 }
                 record.AddRange(model.WriteAfter);
-                Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", compact && versioned ? inline : noInline);
+                string definition = "(scoped ref " + writer + " writer, " + type + " input, int reference)";
+                if (compact && model.Version?.TrackedWriter == true && HasDirectVersionFields(model))
+                {
+                    const string fallback = "WriteVersionDefinition";
+                    Method(TrackedVersionWriteBody(model, w, Root(fallback, genericWrite)), "WriteReferenceRecord", genericWrite, definition, inline);
+                    w.Blank();
+                    Method(record, fallback, genericWrite, definition, noInline);
+                }
+                else
+                    Method(record, "WriteReferenceRecord", genericWrite, definition, compact && versioned ? inline : noInline);
             }
 
             w.Suppressed = !reads;
