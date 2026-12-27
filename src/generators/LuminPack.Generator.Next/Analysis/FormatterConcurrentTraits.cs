@@ -9,9 +9,11 @@ internal static class FormatterConcurrentTraits
     /// <summary>Checks the closed string-key refill factory and its generated call surface.</summary>
     /// <param name="compilation">The consumer's compilation.</param>
     /// <param name="dictionary">The closed concurrent dictionary type.</param>
+    /// <param name="jsonPrefix">Whether the same state can stage a compact JSON object prefix.</param>
     /// <returns>Whether the referenced runtime can refill by decoded key.</returns>
-    internal static bool HasConcurrentDictionaryKeyRefill(Compilation compilation, INamedTypeSymbol dictionary)
+    internal static bool HasConcurrentDictionaryKeyRefill(Compilation compilation, INamedTypeSymbol dictionary, out bool jsonPrefix)
     {
+        jsonPrefix = false;
         var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         var state = compilation.GetTypeByMetadataName("LuminPack.Code.ConcurrentDictionaryKeyRefill`1");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
@@ -55,6 +57,12 @@ internal static class FormatterConcurrentTraits
                     SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, value) &&
                     SymbolEqualityComparer.Default.Equals(method.ReturnType, text)))
                 return false;
+            jsonPrefix = closed.GetMembers("StageJsonPrefix").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: true,
+                    Parameters.Length: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, json));
         }
         return factory &&
             Instance("ReadKey", text, (reader, RefKind.Ref), (value, RefKind.Out)) &&

@@ -276,12 +276,39 @@ public ref partial struct LuminPackJsonReader
         if (default(TOptions).JsonByteCount(1) == sizeof(char))
             return TryReadCompactUtf16Property<TOptions>(seed, out key);
 
+        if (!TryGetAsciiPropertyHead<TOptions>(false, requireValueHead, out var source, out int end))
+            return false;
+        key = MatchAsciiString(source, seed);
+        CompleteValue();
+        if (IsBuiltInStrictJson<TOptions>())
+            GrammarState = JsonStateValue;
+        return SelectPropertyValue<TOptions>(end);
+    }
+
+    /// <summary>Checks a literal ASCII name and colon without allocating a string or moving the cursor.</summary>
+    /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
+    /// <param name="selected">Whether the first name token has already been selected.</param>
+    /// <param name="requireValueHead">Whether the first value code unit must be recognized by the compact reader.</param>
+    /// <param name="text">The unquoted ASCII name on success.</param>
+    /// <param name="end">The absolute byte offset of the first value code unit on success.</param>
+    /// <returns>Whether the complete property head was verified.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryGetAsciiPropertyHead<TOptions>(bool selected, bool requireValueHead, out ReadOnlySpan<byte> text, out int end)
+        where TOptions : struct, ILuminPackOptions
+    {
+        text = default;
+        end = 0;
         // Follow the key-to-colon transition of yyjson's read_root_minify.
         // A miss must leave the separator for the normal grammar reader.
         int index = Position;
         if ((uint)index >= (uint)Buffer.Length)
             return false;
-        if (IsBuiltInStrictJson<TOptions>() ? GrammarState == JsonStateAfterValue : CurrentTokenType != JsonTokenType.ObjectStart)
+        if (selected)
+        {
+            if (CurrentTokenType != JsonTokenType.String || IsBuiltInStrictJson<TOptions>() && GrammarState != JsonStateColon)
+                return false;
+        }
+        else if (IsBuiltInStrictJson<TOptions>() ? GrammarState == JsonStateAfterValue : CurrentTokenType != JsonTokenType.ObjectStart)
         {
             if (Buffer[index++] != ',')
                 return false;
@@ -306,18 +333,80 @@ public ref partial struct LuminPackJsonReader
         }
         else if ((size = ReadLongAsciiProperty(source, hasBlock ? 16 : 0)) < 0)
             return false;
-        int end = index + size + 3;
+        end = index + size + 3;
         if (Buffer[end] == ' ')
             end++;
         if ((requireValueHead || !IsBuiltInStrictJson<TOptions>()) && (end >= Buffer.Length || !IsCompactValueHead((char)Buffer[end])))
             return false;
-        key = seed is not null && size == seed.Length && System.Text.Ascii.Equals(source.Slice(0, size), seed.AsSpan())
-            ? seed : WidenAscii(ref MemoryMarshal.GetReference(source), size);
+        text = source.Slice(0, size);
+        return true;
+    }
+
+    /// <summary>Selects a scalar value and exposes the name for an alternate lookup against the original map.</summary>
+    /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
+    /// <param name="selected">Whether the first name token has already been selected.</param>
+    /// <param name="text">The unquoted ASCII or UTF-16 name in the input buffer.</param>
+    /// <returns>Whether the value token is selected, leaving the cursor unchanged on a miss.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadLookupProperty<TOptions>(bool selected, out ReadOnlySpan<byte> text)
+        where TOptions : struct, ILuminPackOptions
+    {
+        text = default;
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
+            !CanStageCollection<TOptions>(includeTokens: true) || Depth <= 0 || !IsCurrentContainerObject())
+            return false;
+        int end;
+        if (default(TOptions).JsonByteCount(1) == 1)
+        {
+            if (!TryGetAsciiPropertyHead<TOptions>(selected, true, out text, out end))
+                return false;
+        }
+        else
+        {
+            if (!TryGetUtf16PropertyHead<TOptions>(out var name, out int relative, out _, selected))
+                return false;
+            text = MemoryMarshal.AsBytes(name);
+            end = Position + relative * sizeof(char);
+        }
         CompleteValue();
-        if (IsBuiltInStrictJson<TOptions>())
-            GrammarState = JsonStateValue;
         return SelectPropertyValue<TOptions>(end);
     }
+
+    /// <summary>Checks an ASCII property name and string value before either string is materialized.</summary>
+    /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
+    /// <param name="selected">Whether the first name token has already been selected.</param>
+    /// <param name="name">The checked name bytes.</param>
+    /// <param name="value">The checked value bytes.</param>
+    /// <param name="width">The complete property width in bytes, including any leading separator.</param>
+    /// <returns>Whether both strings and the separator were verified without advancing.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetAsciiPair<TOptions>(bool selected, out ReadOnlySpan<byte> name, out ReadOnlySpan<byte> value, out int width)
+        where TOptions : struct, ILuminPackOptions
+    {
+        name = value = default;
+        width = 0;
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
+            !CanStageCollection<TOptions>(includeTokens: true) || default(TOptions).JsonByteCount(1) != 1 ||
+            Depth <= 0 || !IsCurrentContainerObject() ||
+            !TryGetAsciiPropertyHead<TOptions>(selected, true, out name, out int end) || Buffer[end] != '"')
+            return false;
+        ReadOnlySpan<byte> tail = Buffer.Slice(end + 1);
+        int length = FindUtf8StringSpecial(tail, out bool ascii);
+        if (length < 0 || tail[length] != '"' || (!ascii && !System.Text.Ascii.IsValid(tail.Slice(0, length))))
+            return false;
+        value = tail.Slice(0, length);
+        width = end + length + 2 - Position;
+        return true;
+    }
+
+    /// <summary>Reuses a matching ASCII string or widens the verified bytes into a new string.</summary>
+    /// <param name="text">The literal ASCII bytes.</param>
+    /// <param name="previous">The candidate from a previous entry.</param>
+    /// <returns>The complete string for this entry.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string MatchAsciiString(ReadOnlySpan<byte> text, string? previous) =>
+        previous is not null && previous.Length == text.Length && System.Text.Ascii.Equals(text, previous.AsSpan())
+            ? previous : WidenAscii(ref MemoryMarshal.GetReference(text), text.Length);
 
     /// <summary>Checks longer property names and names near the end of the input.</summary>
     /// <param name="source">Bytes following the opening quote.</param>
@@ -364,8 +453,33 @@ public ref partial struct LuminPackJsonReader
         where TOptions : struct, ILuminPackOptions
     {
         key = null!;
+        if (!TryGetUtf16Pair<TOptions>(selected, out var name, out var payload, out int width))
+            return false;
+        key = seed is not null && name.SequenceEqual(seed.AsSpan()) ? seed : new string(name);
+        if (value is null || !payload.SequenceEqual(value.AsSpan()))
+            value = new string(payload);
+        Advance(width);
+        if (IsBuiltInStrictJson<TOptions>())
+            GrammarState = JsonStateAfterValue;
+        CompleteValue();
+        return true;
+    }
+
+    /// <summary>Checks two UTF-16 literals without deciding which existing strings to reuse.</summary>
+    /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
+    /// <param name="selected">Whether the first name token has already been selected.</param>
+    /// <param name="name">The checked name characters.</param>
+    /// <param name="payload">The checked value characters.</param>
+    /// <param name="width">The complete property width in bytes, including any leading separator.</param>
+    /// <returns>Whether both strings and the separator were verified without advancing.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetUtf16Pair<TOptions>(bool selected, out ReadOnlySpan<char> name, out ReadOnlySpan<char> payload, out int width)
+        where TOptions : struct, ILuminPackOptions
+    {
+        name = payload = default;
+        width = 0;
         if (!CanUseUtf16Runs<TOptions>() || Depth <= 0 || !IsCurrentContainerObject() ||
-            !TryGetUtf16PropertyHead<TOptions>(out var name, out int end, out int available, selected) || end >= available - 1)
+            !TryGetUtf16PropertyHead<TOptions>(out name, out int end, out int available, selected) || end >= available - 1)
             return false;
         ref char quote = ref Unsafe.Add(ref Unsafe.As<byte, char>(ref Current), end);
         if (quote != '"')
@@ -375,14 +489,8 @@ public ref partial struct LuminPackJsonReader
         if (size < 0 || Unsafe.Add(ref start, size) != '"')
             return false;
 
-        key = seed is not null && name.SequenceEqual(seed.AsSpan()) ? seed : new string(name);
-        var payload = MemoryMarshal.CreateReadOnlySpan(ref start, size);
-        if (value is null || !payload.SequenceEqual(value.AsSpan()))
-            value = new string(payload);
-        Advance((end + size + 2) * sizeof(char));
-        if (IsBuiltInStrictJson<TOptions>())
-            GrammarState = JsonStateAfterValue;
-        CompleteValue();
+        payload = MemoryMarshal.CreateReadOnlySpan(ref start, size);
+        width = (end + size + 2) * sizeof(char);
         return true;
     }
 

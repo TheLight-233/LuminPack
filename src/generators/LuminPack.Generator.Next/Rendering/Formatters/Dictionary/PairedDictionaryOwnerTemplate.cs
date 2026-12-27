@@ -1438,6 +1438,7 @@ internal static class PairedDictionaryOwnerTemplate
                             sharedKey: context.Supports("JsonDictionaryKey"),
                             properties: propertyKeys,
                             stagedConcurrent: context.Supports("StagedStringPublication"),
+                            concurrentPrefix: context.Supports("ConcurrentJsonPrefix"),
                             matchScalars: context.UsesRawOrStringEntries && context.Supports("ConcurrentDictionaryKeyRefill"),
                             sortedTree: context.Supports("RetainSortedNodes") ? dictionary : null,
                             stableKeys: key == "string" && context.Supports("JsonStableKeys"),

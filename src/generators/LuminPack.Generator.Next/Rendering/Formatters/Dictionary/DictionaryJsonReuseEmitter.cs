@@ -28,6 +28,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="properties">Whether this family accepts the object form for these keys.</param>
     /// <param name="stagedConcurrent">Whether the runtime can publish this concrete string-keyed concurrent dictionary.</param>
     /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
+    /// <param name="concurrentPrefix">Whether the concurrent key matcher can stage a prefix before the scalar loop.</param>
     /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
     /// <param name="sortedTree">The exact sorted dictionary when a verified tree can be republished.</param>
     /// <param name="sharedKey">Whether the property loop can read checked string keys with a seed.</param>
@@ -43,7 +44,7 @@ internal static class DictionaryJsonReuseEmitter
         bool boundedSnapshot = false, bool properties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
         bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
         bool stableKeys = false, bool integerNames = false, bool stableIntegers = false, bool sharedKey = false,
-        bool compactIntegers = false, bool populateIntegers = false)
+        bool compactIntegers = false, bool populateIntegers = false, bool concurrentPrefix = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -115,6 +116,8 @@ internal static class DictionaryJsonReuseEmitter
             w.Open();
             w.Line("try");
             w.Open();
+            if (concurrentPrefix)
+                w.Line("keyRefill.StageJsonPrefix<TLuminProfile>(ref reader);");
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader,
                 "keyRefill.StageScalar(key, itemValue, previousValue);", seedValue: "itemValue = previousValue;",
                 firstPropertySelected: true, matchScalar: true);

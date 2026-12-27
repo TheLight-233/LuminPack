@@ -1064,8 +1064,13 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             (named.TypeArguments[1].IsReferenceType || named.TypeArguments[1].IsUnmanagedType) &&
-            FormatterConcurrentTraits.HasConcurrentDictionaryKeyRefill(compilation, named))
+            FormatterConcurrentTraits.HasConcurrentDictionaryKeyRefill(compilation, named, out bool jsonPrefix))
+        {
             result.Add("ConcurrentDictionaryKeyRefill");
+            // One unmanaged formatter can serve several closed scalar types. Core checks the actual TValue.
+            if (jsonPrefix)
+                result.Add("ConcurrentJsonPrefix");
+        }
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             FormatterConcurrentTraits.HasStagedStringPublication(compilation, named))

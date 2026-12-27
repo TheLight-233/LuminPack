@@ -28,6 +28,7 @@ internal static class SerializerBagOrderRegression
         const string MatchTail = "TryReadConcurrentStackTail";
         const string FreshRun = "ReadFreshStringRun";
         const string StackJson = "TryWriteConcurrentStackJson";
+        const string Prefix = "StageJsonPrefix";
         const string MapJson = "TryWriteConcurrentDictionaryJson";
         const string MapTraversal = "EnumerateConcurrentDictionary";
         const string Property = "LuminPackJsonWriter.TryWriteStringKeyProperty";
@@ -45,7 +46,7 @@ internal static class SerializerBagOrderRegression
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
         string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore, StackJson, MatchTail], [Lease, Traverse, scalar[1], queue[1], Stage, MapTraversal], [Root, Push, scalar[2], Strings, MapJson, FreshRun],
-            [Append, Seed, ReadRange, scalar[3], StringElement, Property], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement, StackJson, MapTraversal, MapJson, Property, MatchTail, FreshRun], []];
+            [Append, Seed, ReadRange, scalar[3], StringElement, Property], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture, Prefix], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement, StackJson, MapTraversal, MapJson, Property, MatchTail, FreshRun, Prefix], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -98,6 +99,9 @@ internal static class SerializerBagOrderRegression
                 foreach (string helper in queue)
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) == missing.Any(queue.Contains))
                         throw new InvalidOperationException("Incomplete string queue transfer in " + mode);
+                if (all.Contains(".StageJsonPrefix<TLuminProfile>(ref reader)", StringComparison.Ordinal) ==
+                    (missing.Contains(Prefix) || missing.Any(scalar.Contains)))
+                    throw new InvalidOperationException("Incorrect concurrent property prefix selection in " + mode);
                 foreach (string helper in scalar)
                     if (all.Contains("." + helper + (helper == "ReadJsonKey" ? "<" : "("), StringComparison.Ordinal) ==
                         missing.Any(scalar.Contains))

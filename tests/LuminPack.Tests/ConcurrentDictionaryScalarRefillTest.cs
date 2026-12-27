@@ -132,6 +132,98 @@ public sealed class ConcurrentDictionaryScalarRefillTest
         }
     }
 
+    /// <summary>Exercises both sides of the ASCII scratch boundary and switches to ordinary tokens mid-object.</summary>
+    /// <param name="utf8">Whether the literal names are UTF-8.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompactPropertiesReuseOrdinalSeedsAcrossAnEscapedDuplicate(bool utf8)
+    {
+        var map = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        var alias = map;
+        var keys = Enumerable.Range(0, 96).Select(i => i switch
+        {
+            0 => string.Empty,
+            1 => new string('x', 128),
+            2 => new string('x', 129),
+            _ => "k" + i
+        }).ToArray();
+        var values = Enumerable.Range(0, keys.Length).Select(i => "V" + i).ToArray();
+        for (int i = 0; i < keys.Length; i++)
+            map.TryAdd(keys[i], values[i]);
+        string prefix = "{" + string.Join(",", Enumerable.Range(0, 72)
+            .Select(i => "\"" + keys[i] + "\":\"V" + i + "\""));
+        string suffix = string.Join(",", Enumerable.Range(72, keys.Length - 72)
+            .Select(i => "\"" + keys[i] + "\":\"V" + i + "\""));
+
+        Assert.Throws<FormatException>(() => Read(prefix + ",\"k72\":\"changed\",\"k73\":\"truncated"));
+        Assert.Same(alias, map);
+        Assert.Equal(keys.Length, alias.Count);
+        for (int i = 0; i < keys.Length; i++)
+            Assert.Same(values[i], alias[keys[i]]);
+
+        Read(prefix + ",\"\\u006b5\":\"second\",\"k72\":null, " + suffix + "}");
+        Assert.Same(alias, map);
+        Assert.Equal(keys.Length, alias.Count);
+        Assert.Same(StringComparer.Ordinal, alias.Comparer);
+        var stored = alias.Keys.ToDictionary(key => key, StringComparer.Ordinal);
+        for (int i = 0; i < keys.Length; i++)
+        {
+            Assert.Same(keys[i], stored[keys[i]]);
+            if (i == 72)
+                Assert.Null(alias[keys[i]]);
+            else
+                Assert.Same(values[i], alias[keys[i]]);
+        }
+
+        void Read(string text)
+        {
+            Encoding encoding = utf8 ? Encoding.UTF8 : Encoding.Unicode;
+            byte[] data = [0xFF, .. encoding.GetBytes(text), 0xFF];
+            if (utf8)
+                LuminPackSerializer.DeserializeJson<ConcurrentDictionary<string, string>, LuminPackUtf8TokenOptions>(
+                    data.AsSpan(1, data.Length - 2), ref map);
+            else
+                LuminPackSerializer.DeserializeJson<ConcurrentDictionary<string, string>, LuminPackUtf16LengthOptions>(
+                    data.AsSpan(1, data.Length - 2), ref map);
+        }
+    }
+
+    /// <summary>Checks that compact numeric reads preserve negative zero and abandon all staged changes on error.</summary>
+    /// <param name="utf8">Whether the scalar properties are encoded in UTF-8.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompactNumericPrefixPublishesOnlyAfterTheClosingBrace(bool utf8)
+    {
+        var target = new ConcurrentDictionary<string, double>();
+        var alias = target;
+        for (int i = 0; i < 80; i++)
+            target["id" + i] = i;
+        string prefix = "{\"id0\":-0.0," + string.Join(",", Enumerable.Range(1, 79).Select(i => $"\"id{i}\":{i}"));
+
+        Assert.Throws<FormatException>(() => Read(prefix + ",\"id80\":1e-}"));
+        Assert.Same(alias, target);
+        Assert.Equal(80, alias.Count);
+        Assert.Equal(0L, BitConverter.DoubleToInt64Bits(alias["id0"]));
+
+        Read(prefix + ",\"id7\":-12.25}");
+        Assert.Same(alias, target);
+        Assert.Equal(80, alias.Count);
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(alias["id0"]));
+        Assert.Equal(7d, alias["id7"]);
+
+        void Read(string text)
+        {
+            if (utf8)
+                LuminPackSerializer.DeserializeJson<ConcurrentDictionary<string, double>, LuminPackUtf8LengthOptions>(
+                    Encoding.UTF8.GetBytes(text), ref target);
+            else
+                LuminPackSerializer.DeserializeJson<ConcurrentDictionary<string, double>, LuminPackUtf16TokenOptions>(
+                    Encoding.Unicode.GetBytes(text), ref target);
+        }
+    }
+
     private static string Key(int index) => index switch
     {
         0 => string.Empty,

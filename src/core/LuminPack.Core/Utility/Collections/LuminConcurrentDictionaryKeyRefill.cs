@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using LuminPack.Core;
 using LuminPack.Option;
@@ -134,6 +135,75 @@ public struct ConcurrentDictionaryKeyRefill<TValue> : IDisposable
         return result;
     }
 
+    /// <summary>Stages complete literal properties using the same key lookup and prior values as the token loop.</summary>
+    /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
+    /// <param name="reader">The reader on the first name. Returns on the next selected name or the object terminator.</param>
+    [SkipLocalsInit]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void StageJsonPrefix<TOptions>(scoped ref LuminPackJsonReader reader)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (!LuminPackJsonReader.CanStageCollection<TOptions>(includeTokens: true) ||
+            !LuminPackMarshal.CanReadJsonScalarMap<TValue, TOptions>())
+            return;
+        bool selected = true;
+        Span<char> scratch = default(TOptions).JsonByteCount(1) == 1 ? stackalloc char[128] : default;
+        if (typeof(TValue) == typeof(string) && default(TOptions).JsonByteCount(1) == 2)
+        {
+            while (reader.TryGetUtf16Pair<TOptions>(selected, out var name, out var payload, out int width))
+            {
+                string key = MatchKey(name, out var previous);
+                string seed = Unsafe.As<TValue, string>(ref previous);
+                string value = seed is not null && payload.SequenceEqual(seed.AsSpan()) ? seed : new string(payload);
+                reader.Advance(width);
+                reader.CompleteValue();
+                StageScalar(key, Unsafe.As<string, TValue>(ref value), previous);
+                selected = false;
+            }
+        }
+        else if (typeof(TValue) == typeof(string))
+        {
+            while (reader.TryGetAsciiPair<TOptions>(selected, out var name, out var payload, out int width))
+            {
+                string key = MatchAsciiKey(scratch, name, out var previous);
+                string value = LuminPackJsonReader.MatchAsciiString(payload, Unsafe.As<TValue, string>(ref previous));
+                reader.Advance(width);
+                reader.CompleteValue();
+                StageScalar(key, Unsafe.As<string, TValue>(ref value), previous);
+                selected = false;
+            }
+        }
+        else
+        {
+            while (reader.TryReadLookupProperty<TOptions>(selected, out var text))
+            {
+                string key = default(TOptions).JsonByteCount(1) == 1
+                    ? MatchAsciiKey(scratch, text, out var previous)
+                    : MatchKey(MemoryMarshal.Cast<byte, char>(text), out previous);
+                var value = LuminPackMarshal.ReadJsonMapValue<TValue, TOptions>(ref reader, previous);
+                StageScalar(key, value, previous);
+                selected = false;
+            }
+        }
+        // Leave a failed first probe on its already selected name. After any success the
+        // ordinary reader still owns the separator and selects the next token exactly once.
+        if (!selected && !reader.Read<TOptions>())
+            LuminPackExceptionHelper.ThrowFormatException("Expected the end of the JSON dictionary object.");
+    }
+
+    /// <summary>Widens a checked ASCII name into the current operation buffer for the ordinal lookup.</summary>
+    /// <param name="scratch">The temporary character window shared by this prefix.</param>
+    /// <param name="bytes">The verified name.</param>
+    /// <param name="previous">The previous value when the name matches.</param>
+    /// <returns>The canonical key when found or a new string.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private string MatchAsciiKey(scoped Span<char> scratch, ReadOnlySpan<byte> bytes, out TValue previous)
+    {
+        if (bytes.Length > scratch.Length || System.Text.Ascii.ToUtf16(bytes, scratch, out int written) != OperationStatus.Done)
+            return MatchUtf8Key(bytes, out previous);
+        return MatchKey(scratch.Slice(0, written), out previous);
+    }
+
     /// <summary>Decodes a UTF-8 property using the same replacement behavior as the string reader.</summary>
     /// <param name="bytes">The unescaped property text.</param>
     /// <param name="previous">The matching scalar, when available.</param>
@@ -164,6 +234,7 @@ public struct ConcurrentDictionaryKeyRefill<TValue> : IDisposable
     /// <param name="text">The complete property name.</param>
     /// <param name="previous">The matching scalar, when available.</param>
     /// <returns>The stored or decoded key.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private string MatchKey(scoped ReadOnlySpan<char> text, out TValue previous)
     {
         if (_lookup.TryGetValue(text, out string? key, out previous!) && (!_sameKeys || _keys.Add(key)))

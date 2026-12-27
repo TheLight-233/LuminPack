@@ -39,7 +39,7 @@ public static partial class LuminPackMarshal
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <returns>Whether the reader can use the existing token and scalar operations directly.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool CanReadJsonScalarMap<TValue, TOptions>() where TOptions : struct, ILuminPackOptions =>
+    internal static bool CanReadJsonScalarMap<TValue, TOptions>() where TOptions : struct, ILuminPackOptions =>
         !UsesLegacyHashTableFreeEntryEncoding &&
         (LuminPackJsonReader.CanStageCollection<TOptions>(includeTokens: true) || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
         (typeof(TValue) == typeof(string) || typeof(TValue) == typeof(int) || typeof(TValue) == typeof(long) ||
@@ -134,7 +134,7 @@ public static partial class LuminPackMarshal
     /// <param name="prior">The previous value at this key for a string read.</param>
     /// <returns>The complete property value.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static TValue ReadJsonMapValue<TValue, TOptions>(scoped ref LuminPackJsonReader reader, TValue prior)
+    internal static TValue ReadJsonMapValue<TValue, TOptions>(scoped ref LuminPackJsonReader reader, TValue prior)
         where TOptions : struct, ILuminPackOptions
     {
         // String is the only reference admitted by CanReadJsonScalarMap.
