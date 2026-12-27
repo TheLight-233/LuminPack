@@ -87,36 +87,55 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte[]? TryAllocateStringSequenceRecord(IEnumerable<string?>? sequence)
     {
-        var type = sequence?.GetType();
-        object? storage = type == typeof(List<string?>) || type == typeof(string[]) ? sequence : GetDirectStringStorage(sequence);
-        if (storage is List<string?> list)
+        if (sequence is null)
+            return null;
+        if (sequence is string?[] array)
+            return TryAllocateStringArrayRecord(array);
+        if (sequence.GetType() == typeof(List<string?>))
+            return TryAllocateStringListRecord((List<string?>)sequence);
+        if (sequence.GetType() == typeof(SortedSet<string?>))
         {
-            if (list.Count > StringSequenceLimit || LuminCollectionLayouts.ListLayout.Version < 0)
-                return null;
-            ref int version = ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version);
-            int captured = version;
-            var items = LuminPackMarshal.GetListSpan(list);
-            byte[] record = items.IsEmpty ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items);
-            if (version != captured)
-                LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();
-            return record;
+            var set = (SortedSet<string?>)sequence;
+            int count = set.Count;
+            return (uint)count <= StringSequenceLimit ? AllocateShortSortedStrings(set, count) : null;
         }
-
-        if (storage is string?[] array)
-        {
-            if (array.Length > StringSequenceLimit)
-                return null;
-            return array.Length == 0 ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(array);
-        }
-
         if (sequence is ReadOnlyCollectionBuilder<string?> builder)
             return TryAllocateBuilderStrings(builder);
-        if (type != typeof(SortedSet<string?>))
-            return null;
 
-        var set = (SortedSet<string?>)sequence!;
-        int count = set.Count;
-        return (uint)count <= StringSequenceLimit ? AllocateShortSortedStrings(set, count) : null;
+        object? storage = GetDirectStringStorage(sequence);
+        if (storage is List<string?> innerList)
+            return TryAllocateStringListRecord(innerList);
+        if (storage is string?[] innerArray)
+            return TryAllocateStringArrayRecord(innerArray);
+        return null;
+    }
+
+    /// <summary>Writes a bounded list of string records.</summary>
+    /// <param name="list">The captured storage.</param>
+    /// <returns>The complete byte array, or null to use the ordinary writer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte[]? TryAllocateStringListRecord(List<string?> list)
+    {
+        if (list.Count > StringSequenceLimit || LuminCollectionLayouts.ListLayout.Version < 0)
+            return null;
+        ref int version = ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version);
+        int captured = version;
+        var items = LuminPackMarshal.GetListSpan(list);
+        byte[] record = items.IsEmpty ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items);
+        if (version != captured)
+            LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();
+        return record;
+    }
+
+    /// <summary>Writes a bounded array of string records.</summary>
+    /// <param name="array">The captured storage.</param>
+    /// <returns>The complete byte array, or null to use the ordinary writer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte[]? TryAllocateStringArrayRecord(string?[] array)
+    {
+        if (array.Length > StringSequenceLimit)
+            return null;
+        return array.Length == 0 ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(array);
     }
 
     /// <summary>Holds a short sorted set in GC-tracked slots.</summary>
@@ -242,20 +261,22 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static object? GetDirectStringStorage(IEnumerable<string?>? wrapper)
     {
-        var type = wrapper?.GetType();
-        if (type == typeof(ReadOnlyObservableCollection<string?>) && LuminCollectionLayouts.ReadOnlyObservableLayout.List >= 0)
+        if (wrapper is null)
+            return null;
+        if (wrapper.GetType() == typeof(ReadOnlyObservableCollection<string?>) && LuminCollectionLayouts.ReadOnlyObservableLayout.List >= 0)
         {
-            wrapper = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ReadOnlyObservableLayout.List);
-            type = wrapper?.GetType();
+            wrapper = LuminFieldLayout.Field<IList<string?>?>(wrapper, LuminCollectionLayouts.ReadOnlyObservableLayout.List);
+            if (wrapper is null)
+                return null;
         }
 
-        int offset = type == typeof(Collection<string?>) ? LuminCollectionLayouts.CollectionLayout.Items :
-            type == typeof(ObservableCollection<string?>) ? LuminCollectionLayouts.ObservableLayout.Items :
-            type == typeof(ReadOnlyCollection<string?>) ? LuminCollectionLayouts.ReadOnlyLayout.List : -1;
+        int offset = wrapper.GetType() == typeof(Collection<string?>) ? LuminCollectionLayouts.CollectionLayout.Items :
+            wrapper.GetType() == typeof(ObservableCollection<string?>) ? LuminCollectionLayouts.ObservableLayout.Items :
+            wrapper.GetType() == typeof(ReadOnlyCollection<string?>) ? LuminCollectionLayouts.ReadOnlyLayout.List : -1;
         if (offset < 0)
             return null;
 
-        var items = LuminFieldLayout.Field<IList<string?>?>(wrapper!, offset);
+        var items = LuminFieldLayout.Field<IList<string?>?>(wrapper, offset);
         return items?.GetType() == typeof(List<string?>) || items is string[] ? items : null;
     }
 

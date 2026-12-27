@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.IO;
@@ -20,6 +21,8 @@ public sealed class WrapperStringRefillTest
     [Fact]
     public void AllocatingStringSequencesPreserveTheWholeRecord()
     {
+        Assert.Equal(LuminPackSerializer.Serialize((string?[]?)null),
+            LuminPackSerializer.Serialize(default(ImmutableArray<string?>)));
         foreach (int count in new[] { 0, 1, 8, 32, 64, 65 })
         {
             var items = Enumerable.Range(0, count).Select(i => (i % 5) switch
@@ -48,6 +51,12 @@ public sealed class WrapperStringRefillTest
             var wrapper = new Collection<string?>(list);
             var observable = new ObservableCollection<string?>(items);
             Assert.Equal(expected, LuminPackSerializer.Serialize(items));
+            var immutable = ImmutableArray.CreateRange(items);
+            Assert.Equal(expected, LuminPackSerializer.Serialize(immutable));
+            Assert.Equal(LuminPackSerializer.Serialize<string?[], LuminPackUtf8LengthOptions>(items),
+                LuminPackSerializer.Serialize<ImmutableArray<string?>, LuminPackUtf8LengthOptions>(immutable));
+            Assert.Equal(LuminPackSerializer.Serialize<string?[], LuminPackUtf16VarIntOptions>(items),
+                LuminPackSerializer.Serialize<ImmutableArray<string?>, LuminPackUtf16VarIntOptions>(immutable));
             Assert.Equal(expected, LuminPackSerializer.Serialize(list));
             Assert.Equal(expected, LuminPackSerializer.Serialize(wrapper));
             Assert.Equal(expected, LuminPackSerializer.Serialize(new Collection<string?>(items)));

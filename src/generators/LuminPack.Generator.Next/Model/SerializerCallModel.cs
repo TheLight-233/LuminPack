@@ -211,6 +211,9 @@ internal enum EntryKind
     /// <summary>A built-in string sequence with a bounded UTF-16 length writer.</summary>
     StringSequenceRecord,
 
+    /// <summary>A framework immutable array of strings with accessible array storage.</summary>
+    ImmutableStringArrayRecord,
+
     /// <summary>A dictionary of strings to strings or native scalars with a bounded default-profile writer.</summary>
     StringMapRecord,
 

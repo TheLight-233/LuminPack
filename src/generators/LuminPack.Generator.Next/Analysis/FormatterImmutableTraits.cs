@@ -5,6 +5,25 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Checks optional immutable storage operations in the consumer's runtime.</summary>
 internal static class FormatterImmutableTraits
 {
+    /// <summary>Checks the framework operation that exposes an immutable array without boxing it.</summary>
+    /// <param name="compilation">The consumer's framework references.</param>
+    /// <returns>Whether the array can be passed directly to the existing sequence writer.</returns>
+    internal static bool HasStringArrayStorage(Compilation compilation)
+    {
+        var storage = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.ImmutableCollectionsMarshal");
+        var array = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableArray`1");
+        return storage is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && array is not null &&
+            SymbolEqualityComparer.Default.Equals(storage.ContainingAssembly, array.ContainingAssembly) &&
+            storage.GetMembers("AsArray").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false,
+                    ReturnsByRefReadonly: false, Parameters.Length: 1 } && method.Parameters[0].RefKind == RefKind.None &&
+                method.ReturnType is IArrayTypeSymbol { IsSZArray: true } result &&
+                !method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasConstructorConstraint &&
+                method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                SymbolEqualityComparer.Default.Equals(result.ElementType, method.TypeParameters[0]) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, array.Construct(method.TypeParameters[0])));
+    }
+
     /// <summary>Checks the referenced reader for the validated short native window.</summary>
     /// <param name="compilation">The consumer's actual framework and runtime references.</param>
     /// <returns>Whether the exact public reader is available.</returns>

@@ -86,6 +86,7 @@ internal static partial class SerializerFrameworkEntryRegression
         const string source = """
             using System;
             using System.Collections.Generic;
+            using System.Collections.Immutable;
             using System.Collections.ObjectModel;
             using LuminPack;
             using LuminPack.Attribute;
@@ -98,12 +99,14 @@ internal static partial class SerializerFrameworkEntryRegression
                 {
                     string[] items = ["record", "é", "", null, new string('\u754C', 1030), "tail"];
                     var list = new List<string>(items);
+                    var immutable = ImmutableArray.CreateRange(items);
                     var wrapper = new Collection<string>(list);
                     using var buffer = new LuminBufferWriter(true);
                     LuminPackSerializer.Serialize(items, buffer);
                     var expected = buffer.GetSpan();
                     if (!expected.SequenceEqual(LuminPackSerializer.Serialize(items)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(list)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(immutable)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(wrapper)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize<IEnumerable<string>>(wrapper)))
                         throw new InvalidOperationException("Inconsistent string sequence record.");
@@ -114,6 +117,7 @@ internal static partial class SerializerFrameworkEntryRegression
                         throw new InvalidOperationException("Inconsistent sorted string record.");
                     var utf8 = LuminPackSerializer.Serialize<Collection<string>, LuminPackUtf8LengthOptions>(wrapper);
                     if (expected.SequenceEqual(utf8) ||
+                        !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableArray<string>, LuminPackUtf8LengthOptions>(immutable)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<string[], LuminPackUtf8LengthOptions>(items)))
                         throw new InvalidOperationException("Unexpected string sequence profile.");
                 }
@@ -133,7 +137,9 @@ internal static partial class SerializerFrameworkEntryRegression
             driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
             int entries = Trees(driver).Sum(text => text.Split(operation + "(", StringSplitOptions.None).Length - 1);
-            Require(entries == (available ? 5 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
+            int arrays = Trees(driver).Sum(text => text.Split("ImmutableCollectionsMarshal.AsArray(value)", StringSplitOptions.None).Length - 1);
+            Require(arrays == (available ? 1 : 0), $"Unexpected immutable string array entry count {arrays} in {mode}.");
+            Require(entries == (available ? 6 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
             if (mode == "Minimal")
                 Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale string sequence capability.");
             Execute(output);

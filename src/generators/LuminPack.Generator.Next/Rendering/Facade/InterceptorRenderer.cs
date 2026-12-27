@@ -285,7 +285,8 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         var bodyKey = (Api: api, Shape: binaryShape ? bound.Shape : EntryShape.Pooled, Measured: binaryShape && measured);
         // Fixed UTF-16 length writers only apply to the matching profile. Reads still follow the formatter graph.
         if (api == SerializerApi.SerializeArray && profile != RootEntry.DefaultProfile &&
-            bodyKey.Shape.Kind is EntryKind.CompoundDirect or EntryKind.StringSequenceRecord or EntryKind.StringMapRecord)
+            bodyKey.Shape.Kind is EntryKind.CompoundDirect or EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord or
+                EntryKind.StringMapRecord)
             bodyKey = (api, EntryShape.Pooled, false);
         if (api == SerializerApi.SerializeArray && bodyKey.Shape.AllocatesText && profile != RootEntry.DefaultProfile)
             bodyKey = (api, new EntryShape(bodyKey.Shape.Kind), measured);
@@ -641,18 +642,21 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
         if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawStackRecord or EntryKind.RawImmutableRecord or
-            EntryKind.StringSequenceRecord or EntryKind.StringMapRecord)
+            EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord or EntryKind.StringMapRecord)
         {
             string family = shape.Kind switch
             {
                 EntryKind.RawBagRecord => "Bag",
                 EntryKind.RawQueueRecord => "Queue",
                 EntryKind.RawStackRecord => "Stack",
-                EntryKind.StringSequenceRecord => "StringSequence",
+                EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord => "StringSequence",
                 EntryKind.StringMapRecord => "StringMap",
                 _ => "Immutable",
             };
-            return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocate" + family + "Record(value) is { } record) return record;\n" +
+            string argument = shape.Kind == EntryKind.ImmutableStringArrayRecord ?
+                "global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(value)" : "value";
+            return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocate" + family +
+                "Record(" + argument + ") is { } record) return record;\n" +
                 "                return Write" + family + "Slow(in value);\n\n                [MethodImpl(MethodImplOptions.NoInlining)]\n" +
                 "                static byte[] Write" + family + "Slow(in %TYPE% value)\n                {\n" + Indent(PooledWrite) + "                }\n";
         }
