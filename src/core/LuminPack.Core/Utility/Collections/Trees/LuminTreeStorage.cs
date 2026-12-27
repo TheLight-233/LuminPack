@@ -107,13 +107,7 @@ public static partial class LuminTreeStorage
         if (set.GetType() == typeof(SortedSet<T>) && SortedSetLayout<T>.Available)
         {
             var nodes = SortedSetLayout<T>.Nodes;
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            {
-                CopyRedBlackValues(Field<object?>(set, SortedSetLayout<T>.Root), in nodes, destination);
-                return;
-            }
-            int index = 0;
-            WalkRedBlack(Field<object?>(set, SortedSetLayout<T>.Root), in nodes, destination, ref index);
+            CopyRedBlack(Field<object?>(set, SortedSetLayout<T>.Root), in nodes, destination);
             return;
         }
         int position = 0;
@@ -384,13 +378,7 @@ public static partial class LuminTreeStorage
         {
             var nodes = SortedSetLayout<KeyValuePair<TKey, TValue>>.Nodes;
             object set = Field<object>(dictionary, SortedDictionaryLayout<TKey, TValue>.Set);
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>())
-            {
-                CopyRedBlackValues(Field<object?>(set, SortedSetLayout<KeyValuePair<TKey, TValue>>.Root), in nodes, destination);
-                return;
-            }
-            int index = 0;
-            WalkRedBlack(Field<object?>(set, SortedSetLayout<KeyValuePair<TKey, TValue>>.Root), in nodes, destination, ref index);
+            CopyRedBlack(Field<object?>(set, SortedSetLayout<KeyValuePair<TKey, TValue>>.Root), in nodes, destination);
             return;
         }
         int position = 0;
@@ -1309,32 +1297,36 @@ public static partial class LuminTreeStorage
         }
     }
 
-    /// <summary>Chooses a checked traversal once per value tree.</summary>
-    /// <typeparam name="T">The element or pair with no managed references.</typeparam>
+    /// <summary>Chooses a checked traversal once per tree.</summary>
+    /// <typeparam name="T">The element or pair stored in the node.</typeparam>
     /// <param name="node">The root of the exact collection.</param>
     /// <param name="offsets">The verified offsets of its closed node type.</param>
     /// <param name="destination">The caller's bounded output.</param>
-    private static void CopyRedBlackValues<T>(object? node, in NodeOffsets offsets, Span<T> destination)
+    private static void CopyRedBlack<T>(object? node, in NodeOffsets offsets, Span<T> destination)
     {
-        if (Unsafe.SizeOf<IntPtr>() == 8 && offsets.Left == CompactRedBlack.Left &&
-            offsets.Right == CompactRedBlack.Right && offsets.Key == CompactRedBlack.Key)
-            CompactRedBlack.Walk(node, destination);
+        if (Unsafe.SizeOf<IntPtr>() == 8 && offsets.Left == CompactRedBlack<T>.Left &&
+            offsets.Right == CompactRedBlack<T>.Right && offsets.Key == CompactRedBlack<T>.Key)
+            CompactRedBlack<T>.Walk(node, destination);
         else
-            WalkRedBlackValue(node, in offsets, ref MemoryMarshal.GetReference(destination), destination.Length, 0);
+            WalkRedBlackByOffset(node, in offsets, ref MemoryMarshal.GetReference(destination), destination.Length, 0);
     }
 
-    /// <summary>Walks a verified red-black layout with two references followed by the value.</summary>
-    private static class CompactRedBlack
+    /// <summary>Walks a verified red-black layout using constant offsets for its element category.</summary>
+    /// <typeparam name="T">The exact element or pair type.</typeparam>
+    private static class CompactRedBlack<T>
     {
-        internal const int Left = 0, Right = 8, Key = 16;
+        // These are candidates only. CopyRedBlack checks all three against the closed node layout.
+        internal static int Left => typeof(T).IsValueType ? 0 : 8;
+        internal static int Right => Left + 8;
+        internal static int Key => !typeof(T).IsValueType ? 0 :
+            RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? 24 : 16;
 
         /// <summary>Visits the left child and its leaf children in this frame, then iterates to the right.</summary>
-        /// <typeparam name="T">The element storage.</typeparam>
         /// <param name="node">The current node, or null.</param>
         /// <param name="destination">The caller's bounded output.</param>
         /// <returns>The unfilled tail of the destination.</returns>
         [MethodImpl(LuminPackJit.Optimized)]
-        internal static Span<T> Walk<T>(object? node, Span<T> destination)
+        internal static Span<T> Walk(object? node, Span<T> destination)
         {
             while (node is not null)
             {
@@ -1375,7 +1367,7 @@ public static partial class LuminTreeStorage
     /// <param name="length">The complete destination length.</param>
     /// <param name="index">The next writable element index.</param>
     /// <returns>The index after this subtree.</returns>
-    private static int WalkRedBlackValue<T>(object? node, in NodeOffsets offsets, ref T destination, int length, int index)
+    private static int WalkRedBlackByOffset<T>(object? node, in NodeOffsets offsets, ref T destination, int length, int index)
     {
         int left = offsets.Left, right = offsets.Right, key = offsets.Key;
         while (node is not null)
@@ -1384,10 +1376,10 @@ public static partial class LuminTreeStorage
             {
                 // Visit the left child here so a leaf never needs its own recursive frame.
                 if (Field<object?>(child, left) is { } before)
-                    index = WalkRedBlackValue(before, in offsets, ref destination, length, index);
+                    index = WalkRedBlackByOffset(before, in offsets, ref destination, length, index);
                 MemoryMarshal.CreateSpan(ref destination, length)[index++] = Field<T>(child, key);
                 if (Field<object?>(child, right) is { } after)
-                    index = WalkRedBlackValue(after, in offsets, ref destination, length, index);
+                    index = WalkRedBlackByOffset(after, in offsets, ref destination, length, index);
             }
             MemoryMarshal.CreateSpan(ref destination, length)[index++] = Field<T>(node, key);
             node = Field<object?>(node, right);

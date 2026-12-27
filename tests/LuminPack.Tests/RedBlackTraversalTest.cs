@@ -76,6 +76,35 @@ public sealed class RedBlackTraversalTest
         }
     }
 
+    /// <summary>Copies null items and two-reference pairs after removals and insertions change the tree shape.</summary>
+    [Fact]
+    public void EditedReferenceTreesKeepNullItemsAndPairIdentities()
+    {
+        var set = new SortedSet<string?>(StringComparer.Ordinal) { null };
+        var map = new SortedDictionary<string, Item?>(StringComparer.Ordinal);
+        for (int i = 0; i < 83; i++)
+        {
+            string key = (i * 47 % 83).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            set.Add(key);
+            map.Add(key, i % 5 == 0 ? null : new Item { Value = i });
+            if (i % 4 == 1)
+            {
+                set.Remove(key);
+                map.Remove(key);
+            }
+        }
+        Check(set.ToArray(), (Span<string?> output) => LuminTreeStorage.CopyTo(set, output), "outside");
+        var pairs = map.ToArray();
+        Check(pairs, (Span<KeyValuePair<string, Item?>> output) => LuminTreeStorage.CopyTo(map, output), default);
+        var copy = new KeyValuePair<string, Item?>[pairs.Length];
+        LuminTreeStorage.CopyTo(map, copy);
+        for (int i = 0; i < copy.Length; i++)
+        {
+            Assert.Same(pairs[i].Key, copy[i].Key);
+            Assert.Same(pairs[i].Value, copy[i].Value);
+        }
+    }
+
     /// <summary>Retains the established enumerator fallback for derived collections and range views.</summary>
     [Fact]
     public void DerivedCollectionsAndViewsKeepTheirPublicFallback()
