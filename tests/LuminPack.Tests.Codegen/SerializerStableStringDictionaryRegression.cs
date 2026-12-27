@@ -45,6 +45,11 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
         var noIntegerCommit = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryCommitStableIntegerKeys")));
+        var noIntegerHead = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadIntegerProperty")));
+        var noIntegerReaders = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadIntegerProperty",
+                "LuminPackJsonReader.TryReadIntegerPropertyName")));
         var noIntegerName = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadIntegerPropertyName")));
         var noFreshMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -63,7 +68,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noJsonEntries, noIntegerPair, noIntegerWrites, noPropertyWrite, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noJsonEntries, noIntegerPair, noIntegerWrites, noPropertyWrite, noTextPair, noIntegerCommit, noIntegerHead, noIntegerReaders, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -97,7 +102,10 @@ internal static class SerializerStableStringDictionaryRegression
                 generated.Contains(".TryWriteIntegerKeyProperty<TLuminProfile,", StringComparison.Ordinal) !=
                     (input != noIntegerPair && input != noIntegerWrites) ||
                 generated.Contains(".TryWriteIntegerPropertyName<TLuminProfile,", StringComparison.Ordinal) != (input != noIntegerWrites) ||
-                generated.Contains(".TryReadIntegerPropertyName<TLuminProfile, int>", StringComparison.Ordinal) != (input != noIntegerName) ||
+                generated.Contains(".TryReadIntegerProperty<TLuminProfile, int>", StringComparison.Ordinal) !=
+                    (input != noIntegerHead && input != noIntegerReaders) ||
+                generated.Contains(".TryReadIntegerPropertyName<TLuminProfile, int>", StringComparison.Ordinal) !=
+                    (input != noIntegerName && input != noIntegerReaders) ||
                 generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
                 generated.Contains(".TryCommitStableStringKeys(value, entries, count)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryCommitStableStringKeys(destination, items, count)", StringComparison.Ordinal) != expected ||

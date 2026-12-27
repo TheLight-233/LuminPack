@@ -266,7 +266,9 @@ internal static class FormatterCapabilities
         }
         if (propertyMap && IsJsonInteger(named.TypeArguments[0]))
         {
-            if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation))
+            if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation, compact: true))
+                result.Add("JsonCompactIntegerProperties");
+            if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation, compact: false))
                 result.Add("JsonIntegerProperties");
             var value = named.TypeArguments[1];
             bool text = value.SpecialType == SpecialType.System_String;

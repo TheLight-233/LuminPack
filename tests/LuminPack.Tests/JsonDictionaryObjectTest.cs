@@ -96,6 +96,16 @@ public sealed class JsonDictionaryObjectTest
             reader.TryConsumeObjectStart<TOptions>();
             Assert.True(reader.Read<TOptions>());
             var before = (reader.Position, reader.Depth, reader.CurrentTokenType, reader.GrammarState);
+            var selected = reader;
+            Assert.Equal(expected.HasValue, selected.TryReadIntegerProperty<TOptions, TKey>(true, out var selectedKey));
+            if (expected.HasValue)
+            {
+                Assert.Equal(expected.Value, selectedKey);
+                Assert.Equal(LuminPackJsonReader.JsonTokenType.Number, selected.CurrentTokenType);
+                Assert.Equal(7, selected.Read<int, TOptions>());
+            }
+            else
+                Assert.Equal(before, (selected.Position, selected.Depth, selected.CurrentTokenType, selected.GrammarState));
             Assert.Equal(expected.HasValue, reader.TryReadIntegerPropertyName<TOptions, TKey>(out var key));
             if (expected.HasValue)
                 Assert.Equal(expected.Value, key);
@@ -106,6 +116,76 @@ public sealed class JsonDictionaryObjectTest
             }
             Assert.True(reader.Read<TOptions>());
             Assert.Equal(7, reader.Read<int, TOptions>());
+        }
+    }
+
+    /// <summary>Verifies the first and subsequent property grammar against ordinary token reads.</summary>
+    [Fact]
+    public void CompactIntegerHeadsPreserveTheSelectedValue()
+    {
+        Check<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        Check<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+        Check<StrictUtf8>(Encoding.UTF8);
+        Check<StrictUtf16>(Encoding.Unicode);
+
+        static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            const string json = """{"-123456789":-9,"256":"text","0":true,"2147483647":null,"8":[1]}""";
+            byte[] bytes = [0xcc, .. encoding.GetBytes(json), 0xcc];
+            ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            reader.TryConsumeObjectStart<TOptions>();
+            var ordinary = reader;
+            foreach (int expected in new[] { -123456789, 256, 0, int.MaxValue, 8 })
+            {
+                Assert.True(ordinary.Read<TOptions>());
+                Assert.True(ordinary.TryReadIntegerPropertyName<TOptions, int>(out var original));
+                Assert.True(ordinary.Read<TOptions>());
+                Assert.True(reader.TryReadIntegerProperty<TOptions, int>(false, out var key));
+                Assert.Equal(expected, key);
+                Assert.Equal(original, key);
+                Assert.Equal((ordinary.Position, ordinary.Depth, ordinary.CurrentTokenType, ordinary.GrammarState),
+                    (reader.Position, reader.Depth, reader.CurrentTokenType, reader.GrammarState));
+                reader.Skip<TOptions>();
+                ordinary.Skip<TOptions>();
+            }
+            Assert.False(reader.TryReadIntegerProperty<TOptions, int>(false, out _));
+            Assert.True(reader.Read<TOptions>());
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ObjectEnd, reader.CurrentTokenType);
+        }
+    }
+
+    /// <summary>Checks truncated values and non-ASCII decimal lookalikes in every position of a four-unit group.</summary>
+    [Fact]
+    public void CompactIntegerMissDoesNotConsumeASeparatorOrAnIncompleteUnit()
+    {
+        Check<StrictUtf8>(Encoding.UTF8);
+        Check<StrictUtf16>(Encoding.Unicode);
+
+        static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            foreach (string name in new[] { "1\\u0032", "-0", "01", "12345", "18446744073709551615",
+                "1:345", "12?45", "123/5", "1234:", "1\u0130345", "12\u043845", "123\u40315", "1234\uff39" })
+            {
+                bool valid = name is "12345" or "18446744073709551615";
+                byte[] bytes = encoding.GetBytes("{\"7\":0,\"" + name + "\":1");
+                int minimum = encoding.GetByteCount("{\"7\":0,");
+                for (int length = minimum; length <= bytes.Length; length++)
+                {
+                    ReadOnlySpan<byte> input = bytes.AsSpan(0, length);
+                    var reader = new LuminPackJsonReader(ref input, null!);
+                    reader.TryConsumeObjectStart<TOptions>();
+                    Assert.True(reader.TryReadIntegerProperty<TOptions, int>(false, out _));
+                    Assert.Equal(0, reader.Read<int, TOptions>());
+                    var before = (reader.Position, reader.Depth, reader.CurrentTokenType, reader.GrammarState);
+                    bool hit = reader.TryReadIntegerProperty<TOptions, ulong>(false, out var key);
+                    Assert.Equal(valid && length == bytes.Length, hit);
+                    if (hit)
+                        Assert.Equal(name == "12345" ? 12345UL : ulong.MaxValue, key);
+                    else
+                        Assert.Equal(before, (reader.Position, reader.Depth, reader.CurrentTokenType, reader.GrammarState));
+                }
+            }
         }
     }
 #endif

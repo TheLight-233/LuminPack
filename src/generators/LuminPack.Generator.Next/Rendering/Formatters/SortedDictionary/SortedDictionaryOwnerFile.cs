@@ -56,6 +56,7 @@ internal static class SortedDictionaryOwnerFile
         if (properties)
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
                 beforeStore: Store, firstPropertySelected: true, keyType: c.Key,
+                compactIntegers: c.Supports("JsonCompactIntegerProperties"),
                 integerNames: c.Supports("JsonIntegerProperties"), sharedKey: c.Supports("JsonDictionaryKey"),
                 priorText: c.Value == "string" && c.Supports("JsonTextProperty") ? "null" : null);
         else

@@ -67,8 +67,84 @@ public ref partial struct LuminPackJsonReader
             (strict && GrammarState != JsonStateColon) || !HasArrayCapacityInput<TOptions>(3))
             return false;
 
-        int step = default(TOptions).JsonByteCount(1);
+        if (!TryScanIntegerName<TOptions, TKey>(Position, out key, out int end))
+            return false;
+        Position = end;
+        CompleteValue();
+        return true;
+    }
+
+    /// <summary>Reads an integer property and selects its value when both delimiters are adjacent.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <typeparam name="TKey">The exact fixed-width integer key type.</typeparam>
+    /// <param name="selected">Whether the first name token was already selected.</param>
+    /// <param name="key">The checked integer name, or the default value on a miss.</param>
+    /// <returns>True with a selected value, or false without changing the input cursor or grammar.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public bool TryReadIntegerProperty<TOptions, TKey>(bool selected, out TKey key)
+        where TOptions : struct, ILuminPackOptions where TKey : unmanaged
+    {
+        key = default;
+        bool strict = IsBuiltInStrictJson<TOptions>();
+        if (!LuminPackMarshal.IsFixedInteger<TKey>() || (!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
+            Depth <= 0 || !IsCurrentContainerObject() || !HasArrayCapacityInput<TOptions>(5))
+            return false;
         int position = Position;
+        int step = default(TOptions).JsonByteCount(1);
+        ref byte source = ref MemoryMarshal.GetReference(Buffer);
+        if (selected)
+        {
+            if (CurrentTokenType != JsonTokenType.String || (strict && GrammarState != JsonStateColon))
+                return false;
+        }
+        else if (CurrentTokenType == JsonTokenType.ObjectStart)
+        {
+            if (strict && GrammarState != JsonStateNameOrEnd)
+                return false;
+        }
+        else
+        {
+            if ((strict && GrammarState != JsonStateAfterValue) || LoadPlainNumberCodeUnit(ref source, position, step) != ',')
+                return false;
+            position += step;
+        }
+        if (!TryScanIntegerName<TOptions, TKey>(position, out var number, out int end) || end > Buffer.Length - 2 * step ||
+            LoadPlainNumberCodeUnit(ref source, end, step) != ':')
+            return false;
+        char head = (char)LoadPlainNumberCodeUnit(ref source, end + step, step);
+        if (head == '"' || (uint)(head - '0') <= 9u || head == '-')
+        {
+            key = number;
+            Position = end + step;
+            CurrentTokenType = head == '"' ? JsonTokenType.String : JsonTokenType.Number;
+            if (strict)
+                GrammarState = JsonStateAfterValue;
+            return true;
+        }
+        if (!IsCompactValueHead(head))
+            return false;
+        key = number;
+        CompleteValue();
+        if (strict)
+            GrammarState = JsonStateValue;
+        return SelectPropertyValue<TOptions>(end + step);
+    }
+
+    /// <summary>Scans a quoted canonical decimal key with at least three input units available.</summary>
+    /// <typeparam name="TOptions">The admitted document profile.</typeparam>
+    /// <typeparam name="TKey">The admitted integer key type.</typeparam>
+    /// <param name="position">The candidate opening quote.</param>
+    /// <param name="key">The checked integer, or the default value on a miss.</param>
+    /// <param name="end">The byte offset following the closing quote on success.</param>
+    /// <returns>Whether the complete name represents a single in-range decimal integer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryScanIntegerName<TOptions, TKey>(int position, out TKey key, out int end)
+        where TOptions : struct, ILuminPackOptions where TKey : unmanaged
+    {
+        int step = default(TOptions).JsonByteCount(1);
+        key = default;
+        end = 0;
         int last = Buffer.Length - step;
         ref byte source = ref MemoryMarshal.GetReference(Buffer);
         if (LoadPlainNumberCodeUnit(ref source, position, step) != '"')
@@ -91,29 +167,66 @@ public ref partial struct LuminPackJsonReader
             return false;
         ulong magnitude = first;
         int start = position;
+        // One delimiter after at most ten or nineteen digits. Only UInt64 can use a twentieth digit.
+        // Keep the byte distance to the end, including a possible incomplete UTF-16 unit.
+        int digits = Unsafe.SizeOf<TKey>() <= 4 ? 10 : 19;
+        int limit = position + Math.Min(last - position, digits * step);
+        if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian)
+        {
+            while (position < limit - 4 * step)
+            {
+                // After removing the ASCII bias, both d and d + 6 must fit in a nibble in every lane.
+                // Reduce four validated digits to pairs in UTF-8 or multiply by the four place values in UTF-16.
+                ref byte block = ref Unsafe.Add(ref source, position + step);
+                uint group;
+                if (step == 1)
+                {
+                    uint bytes = Unsafe.ReadUnaligned<uint>(ref block) ^ 0x30303030u;
+                    if (((bytes | unchecked(bytes + 0x06060606u)) & 0xf0f0f0f0u) != 0)
+                        break;
+                    uint pairs = (bytes * 10 + (bytes >> 8)) & 0x00ff00ffu;
+                    group = unchecked(pairs * 0x00640001u) >> 16;
+                }
+                else
+                {
+                    ulong words = Unsafe.ReadUnaligned<ulong>(ref block) ^ 0x0030_0030_0030_0030UL;
+                    if (((words | unchecked(words + 0x0006_0006_0006_0006UL)) & 0xfff0_fff0_fff0_fff0UL) != 0)
+                        break;
+                    group = (uint)(unchecked(words * 0x03e8_0064_000a_0001UL) >> 48);
+                }
+                magnitude = magnitude * 10000 + group;
+                position += 4 * step;
+            }
+        }
         while (true)
         {
-            position += step;
-            if (position > last)
+            if (position > limit - step)
                 return false;
+            position += step;
             unit = LoadPlainNumberCodeUnit(ref source, position, step);
             uint digit = (uint)(unit - '0');
             if (digit > 9)
                 break;
-            // A leading zero must stand alone. Only UInt64 can accept a twentieth digit.
-            if (first == 0 || (position - start >= 19 * step &&
-                (typeof(TKey) != typeof(ulong) || position - start > 19 * step || magnitude > ulong.MaxValue / 10 ||
-                 (magnitude == ulong.MaxValue / 10 && digit > ulong.MaxValue % 10))))
-                return false;
+            if (position == limit)
+            {
+                if (typeof(TKey) != typeof(ulong) || position > last - step || magnitude > ulong.MaxValue / 10 ||
+                    (magnitude == ulong.MaxValue / 10 && digit > ulong.MaxValue % 10))
+                    return false;
+                magnitude = magnitude * 10 + digit;
+                position += step;
+                unit = LoadPlainNumberCodeUnit(ref source, position, step);
+                break;
+            }
             magnitude = magnitude * 10 + digit;
         }
+        if (first == 0 && position != start + step)
+            return false;
 
         ulong maximum = (signed ? (ulong)long.MaxValue : ulong.MaxValue) >> (8 * (8 - Unsafe.SizeOf<TKey>()));
         if (unit != '"' || magnitude > maximum + (negative ? 1UL : 0UL))
             return false;
         StoreIntegerBits(ref key, negative ? unchecked(0UL - magnitude) : magnitude);
-        Position = position + step;
-        CompleteValue();
+        end = position + step;
         return true;
     }
 

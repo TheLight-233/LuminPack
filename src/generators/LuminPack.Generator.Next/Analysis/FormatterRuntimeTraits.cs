@@ -815,21 +815,26 @@ internal static class FormatterRuntimeTraits
     internal static bool HasCompactJsonProperty(Compilation compilation)
         => HasJsonTextReader(compilation, "TryReadCompactProperty", compilation.GetSpecialType(SpecialType.System_String));
 
-    /// <summary>Checks the selected integer property reader and both generic constraints.</summary>
+    /// <summary>Checks the optional integer property reader and both generic constraints.</summary>
     /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="compact">Whether the method must also check the separator and select the value.</param>
     /// <returns>Whether the reader can decode a canonical integer key into its declared type.</returns>
-    internal static bool HasJsonIntegerProperty(Compilation compilation)
+    internal static bool HasJsonIntegerProperty(Compilation compilation, bool compact)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
-        return options != null && reader?.GetMembers("TryReadIntegerPropertyName").OfType<IMethodSymbol>().Any(method =>
+        string operation = compact ? "TryReadIntegerProperty" : "TryReadIntegerPropertyName";
+        int key = compact ? 1 : 0;
+        return options != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: false, Arity: 2, RefKind: RefKind.None, DeclaredAccessibility: Accessibility.Public,
-                ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 1 } &&
+                ReturnType.SpecialType: SpecialType.System_Boolean } &&
+            method.Parameters.Length == key + 1 && (!compact || method.Parameters[0] is
+                { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }) &&
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
             method.TypeParameters[1] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.Length: 0 } &&
-            method.Parameters[0].RefKind == RefKind.Out &&
-            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.TypeParameters[1])) == true;
+            method.Parameters[key].RefKind == RefKind.Out &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[key].Type, method.TypeParameters[1])) == true;
     }
 
     /// <summary>Checks the optional literal reader and the exact span type of the consuming compilation.</summary>

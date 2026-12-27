@@ -1433,6 +1433,7 @@ internal static class PairedDictionaryOwnerTemplate
                             context.Supports("SortedListTraversal") ? dictionary : null,
                             context.Supports("ConcurrentTraversal") ? (dictionary, context.Source) : null,
                             boundedSnapshot: spec.BoundedJsonSnapshot,
+                            compactIntegers: context.Supports("JsonCompactIntegerProperties"),
                             integerNames: context.Supports("JsonIntegerProperties"),
                             sharedKey: context.Supports("JsonDictionaryKey"),
                             properties: propertyKeys,
@@ -1459,6 +1460,7 @@ internal static class PairedDictionaryOwnerTemplate
                         if (key == "string" && context.UsesRawOrStringEntries && context.Supports("JsonStringMapRefill"))
                             DictionaryJsonReuseEmitter.TryRefillStringMap(w, value);
                         DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
+                            compactIntegers: context.Supports("JsonCompactIntegerProperties"),
                             integerNames: context.Supports("JsonIntegerProperties"),
                             sharedKey: context.Supports("JsonDictionaryKey"),
                             properties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
@@ -1534,6 +1536,7 @@ internal static class PairedDictionaryOwnerTemplate
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
                             ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match,
                             compact: !ordered && context.Supports("JsonCompactProperties"), keyType: key,
+                            compactIntegers: context.Supports("JsonCompactIntegerProperties"),
                             integerNames: context.Supports("JsonIntegerProperties"),
                             sharedKey: context.Supports("JsonDictionaryKey"),
                             priorText: value == "string" && context.UsesRawOrStringEntries && context.Supports("JsonTextProperty")

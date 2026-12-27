@@ -87,6 +87,7 @@ internal static class ReadOnlyDictionaryOwnerFile
             if (properties)
                 DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
                     seedValue: seed, beforeStore: Reserve, keyType: c.Key,
+                    compactIntegers: c.Supports("JsonCompactIntegerProperties"),
                     integerNames: c.Supports("JsonIntegerProperties"));
             else
             {
