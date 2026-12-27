@@ -52,7 +52,7 @@ func (r *binaryReader) readCompressed(d *descriptor, p int) any {
 		fail(r.pos, "invalid compressed collection frame length")
 	}
 	frame := r.take(int(length))
-	raw, err := decompressLum2(frame, expected)
+	raw, err := decompressFrame(frame, expected)
 	if err != nil {
 		fail(r.pos, err.Error())
 	}
@@ -101,7 +101,7 @@ func (w *binaryWriter) writeCompressed(d *descriptor, value any, p int) {
 	if len(raw.data) != len(values)*width {
 		fail(-1, "compressed collection width mismatch")
 	}
-	frame, err := compressLum2(raw.data)
+	frame, err := compressLum3(raw.data)
 	if err != nil {
 		fail(-1, err.Error())
 	}

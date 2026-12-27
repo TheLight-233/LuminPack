@@ -16,6 +16,7 @@ public final class FastPathChecks {
 
     public static void main(String[] args) {
         StringKernels provider = StringKernels.load();
+        checkCompression();
         boolean vector = args.length == 1 && args[0].equals("vector");
         require((provider != null) == vector, "Unexpected vector provider state");
         if (provider != null) checkScans(provider);
@@ -375,6 +376,25 @@ public final class FastPathChecks {
                 require(new String(writer.finish(), StandardCharsets.UTF_8).equals(Json.write(wide, 1)), "Double JSON digits");
             }
         }
+    }
+
+    private static void checkCompression() {
+        byte[] split = java.util.HexFormat.of().parseHex("4c554d33400000000127413132333435f1010003000000");
+        byte[] raw = ("A".repeat(59) + "12345").getBytes(StandardCharsets.US_ASCII);
+        require(Arrays.equals(raw, Compression.decompress(split, 64)), "Read managed split commands");
+        require(Arrays.equals(raw, Compression.decompress(Compression.compressLum2(raw), 64)), "Read LUM2");
+        split[17] = 2;
+        try {
+            Compression.decompress(split, 64);
+            throw new AssertionError("Accepted invalid LUM3 history");
+        } catch (IllegalArgumentException expected) {
+            // The only available history is a single literal.
+        }
+        raw = new byte[131113];
+        for (int i = 0; i < raw.length; i++) raw[i] = (byte)(i * 17 + (i >> 7));
+        byte[] frame = Compression.compress(raw);
+        require(frame[3] == '3' && frame[8] == 6, "Write Turbo blocks by default");
+        require(Arrays.equals(raw, Compression.decompress(frame, raw.length)), "Round trip Turbo blocks");
     }
 
     private static void require(boolean condition, String description) {

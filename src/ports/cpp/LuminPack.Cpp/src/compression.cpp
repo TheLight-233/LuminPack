@@ -1,6 +1,7 @@
 #include <luminpack/luminpack.h>
 
 #include "compression_match.h"
+#include "lum3.h"
 
 #include <bit>
 #include <memory>
@@ -267,11 +268,35 @@ void read_body(std::span<const std::byte> source, std::byte* destination, std::s
 void check_overlap(std::span<const std::byte> source, std::span<std::byte> destination)
 {
     if (detail::overlaps(source, destination))
-        throw std::invalid_argument("LUM2 source and destination storage overlap.");
+        throw std::invalid_argument("Compression source and destination storage overlap.");
+}
+
+lum3::bytes frame_bytes(std::span<const std::byte> source)
+{
+    return {reinterpret_cast<const std::uint8_t*>(source.data()), source.size()};
+}
+
+bool is_lum3(std::span<const std::byte> source)
+{
+    return source.size() >= 4 && lum3::le32(frame_bytes(source), 0) == 0x334d554c;
 }
 
 std::size_t checked_decompressed_size(std::span<const std::byte> source, bool automatic_allocation)
 {
+    if (is_lum3(source))
+    {
+        if (source.size() > 2147483647)
+            lum3::bad3();
+        const auto frame = frame_bytes(source);
+        const auto length = lum3::checkHeader3(frame);
+        if (length > 0 && static_cast<std::size_t>((length - 1) / 255) >= source.size() - 9)
+        {
+            if (automatic_allocation && static_cast<std::size_t>(length) > max_automatic_high_ratio_output)
+                lum3::bad3();
+            lum3::readFrame3(frame, {}, length);
+        }
+        return length;
+    }
     const auto length = frame_output_length(source);
     if (length == 0)
         return 0;
@@ -290,6 +315,13 @@ std::size_t checked_decompressed_size(std::span<const std::byte> source, bool au
 
 std::size_t max_compressed_size(std::size_t source_length)
 {
+    if (source_length > 2147483638)
+        throw std::length_error("LUM3 source exceeds the maximum length.");
+    return source_length + 9;
+}
+
+std::size_t max_compressed_size_lum2(std::size_t source_length)
+{
     if (source_length > max_source_length)
         throw std::length_error("LUM2 source exceeds the maximum length.");
     return source_length == 0 ? header_size : header_size + source_length + (source_length >> 7) + 16;
@@ -306,6 +338,15 @@ std::size_t compress(std::span<const std::byte> source, std::span<std::byte> des
     if (destination.size() < bound)
         detail::short_output();
     check_overlap(source, destination.first(bound));
+    return lum3::writeFrame3(frame_bytes(source), {reinterpret_cast<std::uint8_t*>(destination.data()), bound});
+}
+
+std::size_t compress_lum2(std::span<const std::byte> source, std::span<std::byte> destination)
+{
+    const auto bound = max_compressed_size_lum2(source.size());
+    if (destination.size() < bound)
+        detail::short_output();
+    check_overlap(source, destination.first(bound));
     const auto length = static_cast<std::uint32_t>(source.size());
     std::memcpy(destination.data(), &magic, sizeof(magic));
     std::memcpy(destination.data() + sizeof(magic), &length, sizeof(length));
@@ -314,6 +355,18 @@ std::size_t compress(std::span<const std::byte> source, std::span<std::byte> des
 
 std::size_t decompress(std::span<const std::byte> source, std::span<std::byte> destination)
 {
+    if (is_lum3(source))
+    {
+        if (source.size() > 2147483647)
+            lum3::bad3();
+        const auto frame = frame_bytes(source);
+        const auto length = lum3::checkHeader3(frame);
+        if (destination.size() < static_cast<std::size_t>(length))
+            detail::short_output();
+        check_overlap(source, destination.first(length));
+        lum3::readFrame3(frame, {reinterpret_cast<std::uint8_t*>(destination.data()), static_cast<std::size_t>(length)}, length);
+        return length;
+    }
     const auto length = frame_output_length(source);
     if (length == 0)
         return 0;

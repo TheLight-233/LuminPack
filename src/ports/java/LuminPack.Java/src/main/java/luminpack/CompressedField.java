@@ -5,7 +5,7 @@ import static luminpack.Schema.fail;
 import java.util.ArrayList;
 import java.util.List;
 
-/** LUM2 framing for scalar, raw-storage and jagged array fields. */
+/** LUM3 and LUM2 framing for scalar, raw-storage and jagged array fields. */
 final class CompressedField {
     private CompressedField() {}
 

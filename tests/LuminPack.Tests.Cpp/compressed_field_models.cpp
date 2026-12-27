@@ -137,7 +137,7 @@ void verify_limits(const interop_models::path& directory)
     const std::vector<std::byte> repeated(16384);
     const auto high_ratio = encode_raw(repeated, static_cast<std::int32_t>(repeated.size()));
     require(compression::decompressed_size(std::span(high_ratio).subspan(8)) == repeated.size(),
-        "The standalone LUM2 decoder accepts this high-ratio frame.");
+        "The standalone LUM3 decoder accepts this high-ratio frame.");
     reader high_ratio_input(high_ratio);
     const auto decoded = bytes_codec::read(high_ratio_input);
     require(decoded && std::ranges::equal(std::as_bytes(std::span(*decoded)), repeated) && high_ratio_input.remaining() == 0,

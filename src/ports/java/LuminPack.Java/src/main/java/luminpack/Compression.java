@@ -5,7 +5,7 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
-/** Portable LUM2 byte codec for compressed binary members. */
+/** Portable LUM3 and LUM2 byte codec for compressed binary members. */
 final class Compression {
     private static final int MAGIC = 0x324d554c;
     private static final int HEADER = 8;
@@ -23,6 +23,10 @@ final class Compression {
     private Compression() {}
 
     static byte[] compress(byte[] input) {
+        return Lum3.compress(input);
+    }
+
+    static byte[] compressLum2(byte[] input) {
         int size = input.length;
         if (size > MAX_SOURCE_LENGTH) {
             throw new IllegalArgumentException("LUM2 source exceeds the maximum length.");
@@ -41,6 +45,9 @@ final class Compression {
     }
 
     static byte[] decompress(byte[] frame, int expectedLength) {
+        if (frame.length >= 4 && (int) INT32.get(frame, 0) == 0x334d554c) {
+            return Lum3.decompress(frame, expectedLength);
+        }
         if (frame.length < HEADER || (int) INT32.get(frame, 0) != MAGIC ||
                 expectedLength < 0 || (int) INT32.get(frame, 4) != expectedLength) {
             throw invalidFrame();

@@ -4,7 +4,7 @@ import { JsonNumber, OrderedJsonCursor, jsonArray, jsonObject, orderedJsonMiss, 
     type JsonValue } from "./json.ts";
 import { JsonByteOutput } from "./json-output.ts";
 import { formatJsonInteger } from "./json-number.ts";
-import { compressLum2, decompressLum2 } from "./lum2.ts";
+import { compressLum3, decompressFrame } from "./lum3.ts";
 import { defaultScalar, fixedScalarRead, fixedScalarWrite, readJsonNumericScalar, readJsonScalar, readScalar, readScalars,
     scalarCollectionView, scalarWidth, writeJsonScalar, writeScalar, writeScalars,
     type FixedScalarRead, type FixedScalarWrite } from "./scalar.ts";
@@ -1166,7 +1166,7 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             throw new WireError("LuminPack compressed field exceeds its decompressed size limit.");
         const frame = input.take(input.i32());
         let bytes: Uint8Array;
-        try { bytes = decompressLum2(frame, count * width); }
+        try { bytes = decompressFrame(frame, count * width); }
         catch { throw new WireError("Invalid LuminPack compressed field."); }
         const payload = new BinaryReader(bytes, { ...this.limits, maxInput: bytes.length });
         const values = this.readElements(wire.element, count, payload, profile, state);
@@ -1198,7 +1198,7 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             storage = raw.finish();
         }
         if (storage.length !== width * elements.length) throw new WireError("Invalid LuminPack compressed storage width.");
-        const frame = compressLum2(storage);
+        const frame = compressLum3(storage);
         output.i32(frame.length);
         output.append(frame);
     }

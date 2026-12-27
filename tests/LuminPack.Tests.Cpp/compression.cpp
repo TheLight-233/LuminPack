@@ -5,10 +5,10 @@
 
 namespace
 {
-using luminpack::compression::compress;
+using luminpack::compression::compress_lum2;
 using luminpack::compression::decompress;
 using luminpack::compression::decompressed_size;
-using luminpack::compression::max_compressed_size;
+using luminpack::compression::max_compressed_size_lum2;
 
 void require(bool valid, const char* message)
 {
@@ -42,27 +42,47 @@ std::vector<std::byte> frame(std::uint32_t length, std::initializer_list<std::ui
 
 std::vector<std::byte> compressed(std::span<const std::byte> source)
 {
-    std::vector<std::byte> result(max_compressed_size(source.size()));
-    result.resize(compress(source, result));
+    std::vector<std::byte> result(max_compressed_size_lum2(source.size()));
+    result.resize(compress_lum2(source, result));
     return result;
 }
 
 void verify(std::span<const std::byte> data, std::span<const std::byte> expected)
 {
-    require(decompressed_size(data) == expected.size(), "Read the exact LUM2 output length.");
+    require(decompressed_size(data) == expected.size(), "Read the exact output length.");
     constexpr auto marker = std::byte{0xa7};
     std::vector<std::byte> storage(expected.size() + 2, marker);
     auto output = std::span(storage).subspan(1, expected.size());
-    require(decompress(data, output) == output.size(), "Expand the complete LUM2 payload.");
+    require(decompress(data, output) == output.size(), "Expand the complete payload.");
     require(std::ranges::equal(output, expected), "Preserve every expanded byte.");
     require(storage.front() == marker && storage.back() == marker, "Bound decoder writes to the supplied range.");
+}
+
+void turbo_frames()
+{
+    auto split = frame(64, {1, 39, 'A', '1', '2', '3', '4', '5', 241, 1, 0, 3, 0, 0, 0});
+    split[3] = std::byte{'3'};
+    std::vector<std::byte> raw(59, std::byte{'A'});
+    for (int i = 1; i <= 5; ++i)
+        raw.push_back(static_cast<std::byte>('0' + i));
+    verify(split, raw);
+    split[17] = std::byte{2};
+    reject<luminpack::wire_error>([&] { (void)decompress(split, raw); }, "Reject invalid LUM3 history.");
+
+    raw.resize(131113);
+    for (std::size_t i = 0; i < raw.size(); i++)
+        raw[i] = static_cast<std::byte>((i * 17 + (i >> 7)) & 255);
+    std::vector<std::byte> result(luminpack::compression::max_compressed_size(raw.size()));
+    result.resize(luminpack::compression::compress(raw, result));
+    require(result[3] == std::byte{'3'} && result[8] == std::byte{6}, "Write Turbo blocks by default.");
+    verify(result, raw);
 }
 
 void exact_frames()
 {
     const std::span<const std::byte> empty;
     const auto empty_frame = frame(0);
-    require(max_compressed_size(0) == empty_frame.size() && compressed(empty) == empty_frame,
+    require(max_compressed_size_lum2(0) == empty_frame.size() && compressed(empty) == empty_frame,
         "Encode the managed empty LUM2 header.");
     verify(empty_frame, empty);
 
@@ -182,12 +202,12 @@ void malformed_frames()
 
 void buffer_contracts()
 {
-    reject<std::length_error>([] { (void)max_compressed_size(std::numeric_limits<std::size_t>::max()); },
+    reject<std::length_error>([] { (void)max_compressed_size_lum2(std::numeric_limits<std::size_t>::max()); },
         "Reject the out-of-range LUM2 compression length.");
     const auto payload = pseudorandom(32);
-    std::vector<std::byte> storage(max_compressed_size(payload.size()), std::byte{0x6a});
+    std::vector<std::byte> storage(max_compressed_size_lum2(payload.size()), std::byte{0x6a});
     const auto original = storage;
-    reject<std::length_error>([&] { (void)compress(payload, std::span(storage).first(storage.size() - 1)); },
+    reject<std::length_error>([&] { (void)compress_lum2(payload, std::span(storage).first(storage.size() - 1)); },
         "Require full advertised LUM2 compression capacity.");
     require(storage == original, "A failed compression capacity check must not publish bytes.");
 
@@ -195,7 +215,7 @@ void buffer_contracts()
     reject<std::length_error>([&] { (void)decompress(data, std::span(storage).first(payload.size() - 1)); },
         "Require the declared decompression capacity.");
     require(storage == original, "A failed decompression capacity check must not publish bytes.");
-    reject<std::invalid_argument>([&] { (void)compress(std::span(storage).first(payload.size()), storage); },
+    reject<std::invalid_argument>([&] { (void)compress_lum2(std::span(storage).first(payload.size()), storage); },
         "Reject overlapping LUM2 input and compressed output.");
     auto aliased = data;
     reject<std::invalid_argument>([&] { (void)decompress(aliased, aliased); },
@@ -208,6 +228,7 @@ int main()
 {
     try
     {
+        turbo_frames();
         exact_frames();
         periodic_matches();
         compression_windows();

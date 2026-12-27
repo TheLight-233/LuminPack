@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { compressLum2 } from "../dist/lum2.js";
+import { compressLum3, decompressFrame } from "../dist/lum3.js";
 import { createCodec, WireError } from "../dist/index.js";
 
 const scalar = type => ({ kind: "scalar", type });
@@ -55,7 +57,20 @@ test("keeps 64-bit JSON lexemes and both native integer widths", () => {
     }
 });
 
-test("applies LUM2 to the contiguous leaf of a jagged collection", () => {
+test("reads both compression signatures and bounds Turbo commands", () => {
+    const split = Uint8Array.from(Buffer.from("4c554d33400000000127413132333435f1010003000000", "hex"));
+    const raw = encode("A".repeat(59) + "12345");
+    assert.deepEqual(decompressFrame(split, 64), raw);
+    assert.deepEqual(decompressFrame(compressLum2(raw), 64), raw);
+    split[17] = 2;
+    assert.throws(() => decompressFrame(split, 64), RangeError);
+    const block = Uint8Array.from({ length: 131113 }, (_, i) => i * 17 + (i >> 7));
+    const frame = compressLum3(block);
+    assert.equal(frame[8], 6);
+    assert.deepEqual(decompressFrame(frame, block.length), block);
+});
+
+test("applies LUM3 Turbo to the contiguous leaf of a jagged collection", () => {
     const codec = record([{ name: "Values", wire: vector(vector(scalar("int"))), compressed: true }]);
     const value = { Values: [null, [], Array(900).fill(733)] };
     const bytes = codec.writeBinary(value);
@@ -64,6 +79,7 @@ test("applies LUM2 to the contiguous leaf of a jagged collection", () => {
     assert.deepEqual(codec.readJson(codec.writeJson(value, "utf8"), "utf8"), value);
     const corrupted = bytes.slice();
     const firstFrame = 1 + 4 + 4 + 4 + 4 + 4;
+    assert.deepEqual([...bytes.subarray(firstFrame, firstFrame + 4)], [76, 85, 77, 51]);
     corrupted[firstFrame] ^= 1;
     assert.throws(() => codec.readBinary(corrupted), /compressed field/);
 });
