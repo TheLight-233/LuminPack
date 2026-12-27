@@ -142,6 +142,7 @@ internal static partial class SerializerFrameworkEntryRegression
         GeneratorDriver CreateNext() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
         var driver = CreateNext();
         VerifyReadOnlyStringSlots(compilation, parse, mode, original);
+        VerifyJsonStringSequences(compilation, parse, mode, original);
         const string operation = "TryAllocateStringSequenceRecord";
         const string stackWriter = "WriteImmutableStringStack";
         const string bagWriter = "TryAllocateStringBagRecord";
@@ -169,6 +170,70 @@ internal static partial class SerializerFrameworkEntryRegression
             Require(entries == (available ? 6 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
             if (mode == "Minimal")
                 Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale string sequence capability.");
+            Execute(output);
+        }
+    }
+
+    /// <summary>Checks independent JSON string operations against the runtime used by the Next consumer.</summary>
+    /// <param name="compilation">The existing consumer references.</param>
+    /// <param name="parse">The target parser configuration.</param>
+    /// <param name="mode">The current generation tier.</param>
+    /// <param name="original">The complete runtime metadata.</param>
+    private static void VerifyJsonStringSequences(CSharpCompilation compilation, CSharpParseOptions parse, string mode,
+        PortableExecutableReference original)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Collections.ObjectModel;
+            using System.Collections.Concurrent;
+            using System.Linq;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly:LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            public static class FrameworkEntry
+            {
+                public static void Check()
+                {
+                    const string json = "[\"abc\",\"d\",null,\"e\\nf\", \"tail\"]";
+                    string[] expected = ["abc", "d", null, "e\nf", "tail"];
+                    IList<string> values = new List<string> { "abc", "other" };
+                    var stored = new string[expected.Length];
+                    IList<string> slots = stored;
+                    var observed = new ObservableCollection<string>();
+                    int events = 0;
+                    observed.CollectionChanged += (_, _) => events++;
+                    var queue = new Queue<string>(expected);
+                    var concurrent = new ConcurrentQueue<string>(Enumerable.Repeat("old", 16));
+                    LuminPackSerializer.DeserializeJson(json, ref observed);
+                    LuminPackSerializer.DeserializeJson(json, ref values);
+                    LuminPackSerializer.DeserializeJson(json, ref slots);
+                    LuminPackSerializer.DeserializeJson(json, ref queue);
+                    LuminPackSerializer.DeserializeJson(json, ref concurrent);
+                    if (events != 6 || !ReferenceEquals(stored, slots) || !expected.SequenceEqual(slots) ||
+                        !expected.SequenceEqual(values) || !expected.SequenceEqual(observed) ||
+                        !expected.SequenceEqual(queue) || !expected.SequenceEqual(concurrent))
+                        throw new InvalidOperationException("Unexpected JSON string sequence publication.");
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source.Replace("MODE", mode, StringComparison.Ordinal), parse, "StringSequences.cs");
+        compilation = compilation.ReplaceSyntaxTree(compilation.SyntaxTrees.Single(), tree);
+        GeneratorDriver CreateNext() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        var driver = CreateNext();
+        string[] operations = ["TryReadNextStringLiteral", "ReadExistingStringRun", "ReadFreshStringRun"];
+        foreach (string? missing in new string?[] { null, operations[0], operations[1], operations[2], null })
+        {
+            var current = missing == null ? compilation : compilation.ReplaceReference(original,
+                MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(original.FilePath!, "LuminPackJsonReader." + missing)));
+            driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            var sources = Trees(driver);
+            foreach (string operation in operations)
+                Require(sources.Any(text => text.Contains("." + operation + "<", StringComparison.Ordinal)) == (missing != operation),
+                    $"Incorrect Next JSON string operation {operation} in {mode} after hiding {missing}.");
+            if (mode == "Minimal")
+                Require(sources.SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale Next string sequence reader.");
             Execute(output);
         }
     }

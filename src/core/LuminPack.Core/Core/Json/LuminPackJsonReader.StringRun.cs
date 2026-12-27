@@ -304,6 +304,40 @@ public ref partial struct LuminPackJsonReader
         CanUseUtf16Runs<TOptions>() && CurrentTokenType == JsonTokenType.String && items != null && (uint)index < (uint)items.Count ?
             ReadUtf16Run<TOptions>(CollectionsMarshal.AsSpan(items).Slice(index), items, index) : 0;
 
+    /// <summary>Consumes one compact array literal before the destination performs its normal insertion.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="literal">The verified content, excluding the quotes, valid until the next reader operation.</param>
+    /// <returns>False without consuming a separator or token when the scalar reader is required.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadNextStringLiteral<TOptions>(out ReadOnlySpan<char> literal) where TOptions : struct, ILuminPackOptions
+    {
+        literal = default;
+        if (!CanUseUtf16Runs<TOptions>() || CurrentTokenType is not (JsonTokenType.ArrayStart or JsonTokenType.None) ||
+            Depth <= 0 || IsCurrentContainerObject())
+            return false;
+        bool first = CurrentTokenType == JsonTokenType.ArrayStart;
+        if (IsBuiltInStrictJson<TOptions>() && GrammarState != (first ? JsonStateValueOrEnd : JsonStateAfterValue))
+            return false;
+
+        int offset = first ? 1 : 2;
+        long remaining = Remaining;
+        if (remaining < (offset + 1) * sizeof(char) || remaining > Buffer.Length ||
+            (first ? Unsafe.ReadUnaligned<ushort>(ref Current) != '"' : Unsafe.ReadUnaligned<uint>(ref Current) != 0x0022002Cu))
+            return false;
+
+        ref char start = ref Unsafe.Add(ref Unsafe.As<byte, char>(ref Current), offset);
+        int length = LuminPackJsonStringScan.Utf16Stop(ref start, (int)(remaining >> 1) - offset);
+        if (length < 0 || Unsafe.Add(ref start, length) != '"')
+            return false;
+        literal = MemoryMarshal.CreateReadOnlySpan(ref start, length);
+        Advance((offset + length + 1) * sizeof(char));
+        if (IsBuiltInStrictJson<TOptions>())
+            GrammarState = JsonStateAfterValue;
+        CompleteValue();
+        return true;
+    }
+
     /// <summary>Restricts native string runs to known codecs with no observable profile calls.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <returns>Whether the reader can validate a UTF-16 run directly.</returns>

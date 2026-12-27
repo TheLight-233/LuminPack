@@ -178,6 +178,15 @@ internal static class ConcurrentQueueStringOwnerFile
                 w.Line("filled = 0;");
                 w.Line(access + "AppendConcurrentQueueStrings(value, buffer, size);");
                 w.Close();
+                if (set.FindFormatter(queue)?.Supports("ReadFreshJsonStringArray") == true)
+                {
+                    // Stop borrowing old references at the first mismatch and never cross a publication boundary.
+                    w.Line("if (filled >= saved)");
+                    w.Open();
+                    w.Line("int taken = reader.ReadFreshStringRun<TLuminProfile>(new global::System.Span<string>(buffer, filled, size - filled));");
+                    w.Line("if (taken != 0) { filled += taken; continue; }");
+                    w.Close();
+                }
                 w.Line("string item = filled < saved ? buffer[filled] : default!;");
                 w.Line(element + ".Read<TLuminProfile>(ref reader, ref item);");
                 w.Line("if (filled < saved && !global::System.Object.ReferenceEquals(buffer[filled], item)) saved = 0;");
@@ -469,14 +478,23 @@ internal static class ConcurrentQueueStringOwnerFile
                     w.Line(ConcurrentQueueOwnerFile.ResetLine(set, queue));
                     w.Close();
                     w.Blank();
-                    w.Line("while (reader.Read<TLuminProfile>())");
-                    w.Open();
-                    w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Line("    break;");
-                    w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
-                    w.Line("    continue;");
-                    w.Line(itemType + " item = default !;");
-                    w.Line(element + ".Read<TLuminProfile>(ref reader, ref item);");
+                    if (itemType == "string" && set.FindFormatter(queue)?.Supports("ReadJsonStringLiteral") == true)
+                    {
+                        w.Line("while (true)");
+                        w.Open();
+                        JsonStringRunReader.ReadLiteral(w, jsonReader, element, "default!");
+                    }
+                    else
+                    {
+                        w.Line("while (reader.Read<TLuminProfile>())");
+                        w.Open();
+                        w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
+                        w.Line("    break;");
+                        w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
+                        w.Line("    continue;");
+                        w.Line(itemType + " item = default !;");
+                        w.Line(element + ".Read<TLuminProfile>(ref reader, ref item);");
+                    }
                     w.Line("value.Enqueue(item);");
                     w.Close();
                     w.Close();

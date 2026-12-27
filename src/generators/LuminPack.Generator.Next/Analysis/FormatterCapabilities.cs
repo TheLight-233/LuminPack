@@ -57,16 +57,41 @@ internal static class FormatterCapabilities
         if (type is not INamedTypeSymbol { IsGenericType: true } named)
             return result.ToArray();
         string definition = named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name;
-        if (modern && !unity && definition == "System.Collections.Generic.List" && named.TypeArguments.Length == 1 &&
-            named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_String)
         {
-            if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named))
-                result.Add("ReadJsonStringRun");
-            if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named, existing: true, indexed: true))
-                result.Add("ReadExistingJsonStrings");
-            if (FormatterRuntimeTraits.HasStrictJsonProfile(compilation) && FormatterRuntimeTraits.HasJsonWriterOwner(compilation) &&
-                FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", named.TypeArguments[0]))
-                result.Add("WriteJsonStringRun");
+            bool listInterface = SequenceInterface(definition);
+            if (definition == "System.Collections.Generic.List" || listInterface)
+            {
+                var text = named.TypeArguments[0];
+                var list = listInterface ? compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")?.Construct(text) : named;
+                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, list))
+                    result.Add("ReadJsonStringRun");
+                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, list, existing: true, indexed: true))
+                    result.Add("ReadExistingJsonStrings");
+                if (listInterface && FormatterRuntimeTraits.HasJsonStringRunReader(compilation,
+                        compilation.GetTypeByMetadataName("System.Span`1")?.Construct(text), existing: true))
+                    result.Add("ReadExistingJsonStringArray");
+                if (!listInterface && FormatterRuntimeTraits.HasStrictJsonProfile(compilation) && FormatterRuntimeTraits.HasJsonWriterOwner(compilation) &&
+                    FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", text))
+                    result.Add("WriteJsonStringRun");
+            }
+            else if (definition is "System.Collections.ObjectModel.Collection" or "System.Collections.ObjectModel.ObservableCollection" or
+                "System.Collections.ObjectModel.ReadOnlyCollection" or "System.Collections.ObjectModel.ReadOnlyObservableCollection" or
+                "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder" or "System.Collections.Generic.LinkedList" or
+                "System.Collections.Concurrent.ConcurrentQueue" or "System.Collections.Concurrent.ConcurrentBag" or
+                "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" or
+                "System.Collections.Generic.Queue" or "System.Collections.Generic.SortedSet")
+            {
+                if (FormatterRuntimeTraits.HasJsonStringLiteral(compilation))
+                    result.Add("ReadJsonStringLiteral");
+                if (definition is "System.Collections.Generic.Queue" or "System.Collections.Concurrent.ConcurrentQueue")
+                {
+                    var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(named.TypeArguments[0]);
+                    bool existing = definition == "System.Collections.Generic.Queue";
+                    if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing))
+                        result.Add(existing ? "ReadExistingJsonStringArray" : "ReadFreshJsonStringArray");
+                }
+            }
         }
         if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].IsReferenceType &&
             named.TypeArguments[0].SpecialType != SpecialType.System_String && ObjectWindowSequence(definition) &&

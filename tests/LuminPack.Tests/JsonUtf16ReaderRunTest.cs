@@ -1,4 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Runtime.Intrinsics;
 using System.Text;
 using LuminPack;
@@ -163,5 +166,99 @@ public sealed class JsonUtf16ReaderRunTest
             }
         }
     }
+
+    /// <summary>Checks each separator probe without consuming whitespace, escapes, wrong tokens or partial input.</summary>
+    [Fact]
+    public void LiteralProbeDeclinesWithoutChangingReaderState()
+    {
+        bool supported = Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && IntPtr.Size == 8;
+        foreach (string tail in new[] { ",\"x\\n\"]", ",null]", ", \"next\"]", ",\"unclosed", ",\"bad\t\"]", " ,\"next\"]", "]" })
+        {
+            ReadOnlySpan<byte> input = Encoding.Unicode.GetBytes("[\"first\"" + tail);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            reader.TryConsumeArrayStart<TestStrictUtf16Token>();
+            Assert.False(reader.TryReadNextStringLiteral<TestStrictUtf8Length>(out _));
+            Assert.False(reader.TryReadNextStringLiteral<TestUtf16Token>(out _));
+            Assert.Equal(2, reader.Position);
+            Assert.Equal(supported, reader.TryReadNextStringLiteral<TestStrictUtf16Token>(out var text));
+            if (supported)
+                Assert.Equal("first", text.ToString());
+            else
+            {
+                Assert.True(reader.Read<TestStrictUtf16Token>());
+                string first = null!;
+                reader.Read<TestStrictUtf16Token>(ref first);
+            }
+            Assert.Equal(16, reader.Position);
+            Assert.False(reader.TryReadNextStringLiteral<TestStrictUtf16Token>(out _));
+            Assert.Equal(16, reader.Position);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.None, reader.CurrentTokenType);
+            Assert.Equal(1, reader.Depth);
+        }
+    }
+
+    /// <summary>Leaves later text unread until the preceding public insertion and its listeners finish.</summary>
+    [Fact]
+    public void ObservableListenerRunsBeforeTheNextLiteral()
+    {
+        byte[] input = Encoding.Unicode.GetBytes("[\"A\",\"B\",\"C\"]");
+        var target = new ObservableCollection<string> { "old" };
+        var events = new List<NotifyCollectionChangedAction>();
+        target.CollectionChanged += (_, change) =>
+        {
+            events.Add(change.Action);
+            if (change.NewStartingIndex == 0)
+                input[6 * sizeof(char)] = (byte)'Z';
+        };
+        LuminPackSerializer.DeserializeJson<ObservableCollection<string>, TestStrictUtf16Length>(input, ref target);
+        Assert.Equal(new[] { "A", "Z", "C" }, target);
+        Assert.Equal(new[] { NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Add,
+            NotifyCollectionChangedAction.Add, NotifyCollectionChangedAction.Add }, events);
+    }
+
+    /// <summary>Retains the existing interface backing across both list growth and equal array lengths.</summary>
+    [Fact]
+    public void InterfaceTargetsKeepArrayAndListOwnership()
+    {
+        string seed = new('q', 8);
+        string[] expected = [seed, "", null!, "next", "a\nb", "tail"];
+        byte[] input = Encoding.Unicode.GetBytes("[\"qqqqqqqq\",\"\",null,\"next\",\"a\\nb\", \"tail\"]");
+        string[] array = [seed, "old", "old", "old", "old", "old"];
+        IReadOnlyList<string> view = array;
+        LuminPackSerializer.DeserializeJson<IReadOnlyList<string>, TestStrictUtf16Token>(input, ref view);
+        Assert.Same(array, view);
+        Assert.Same(seed, array[0]);
+        Assert.Equal(expected, array);
+        var storage = new List<string> { seed, "old" };
+        ICollection<string> destination = storage;
+        LuminPackSerializer.DeserializeJson<ICollection<string>, LuminPackUtf16LengthOptions>(input, ref destination);
+        Assert.Same(storage, destination);
+        Assert.Same(seed, storage[0]);
+        Assert.Equal(expected, storage);
+        Assert.Throws<InvalidOperationException>(() =>
+            LuminPackSerializer.DeserializeJson<ICollection<string>, LuminPackUtf16LengthOptions>("[\"ok\",\"new\",42]", ref destination));
+        Assert.Equal(new string?[] { "ok", "new", null, "next", "a\nb", "tail" }, storage);
+    }
+
+    /// <summary>Publishes a concurrent queue prefix once at, before and after a retained buffer boundary.</summary>
+    /// <param name="size">The number of completed items before the failing token.</param>
+    [Theory]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(32)]
+    [InlineData(49)]
+    public void ConcurrentRefillsKeepCompletedItemsOnError(int size)
+    {
+        var queue = new ConcurrentQueue<string>(Enumerable.Repeat("previous", 16));
+        var original = queue;
+        string[] expected = Enumerable.Range(0, size).Select(index => index % 7 == 4 ? null! : "new" + index).ToArray();
+        string input = LuminPackSerializer.SerializeJson(expected);
+        string malformed = input.Substring(0, input.Length - 1) + ",42]";
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(malformed, ref queue));
+        Assert.Same(original, queue);
+        Assert.Equal(expected, queue);
+    }
+
 }
 #endif

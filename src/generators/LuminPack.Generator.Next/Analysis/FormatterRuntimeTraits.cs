@@ -728,16 +728,31 @@ internal static class FormatterRuntimeTraits
     /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
     /// <returns>Whether the reader accepts a closed profile and an output string.</returns>
     internal static bool HasCompactJsonProperty(Compilation compilation)
+        => HasJsonTextReader(compilation, "TryReadCompactProperty", compilation.GetSpecialType(SpecialType.System_String));
+
+    /// <summary>Checks the optional literal reader and the exact span type of the consuming compilation.</summary>
+    /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
+    /// <returns>Whether the reader returns a UTF-16 span under a compiled profile.</returns>
+    internal static bool HasJsonStringLiteral(Compilation compilation) =>
+        HasJsonTextReader(compilation, "TryReadNextStringLiteral",
+            compilation.GetTypeByMetadataName("System.ReadOnlySpan`1")?.Construct(compilation.GetSpecialType(SpecialType.System_Char)));
+
+    /// <summary>Checks a profile-aware JSON reader with one output parameter.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="operation">The reader method name.</param>
+    /// <param name="output">The exact output type.</param>
+    /// <returns>Whether the method matches the generated call.</returns>
+    private static bool HasJsonTextReader(Compilation compilation, string operation, ITypeSymbol? output)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
-        return options != null && reader?.GetMembers("TryReadCompactProperty").OfType<IMethodSymbol>().Any(method =>
+        return options != null && output != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
             method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Out &&
-            method.Parameters[0].Type.SpecialType == SpecialType.System_String) == true;
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, output)) == true;
     }
 
     /// <summary>Checks the exact capacity operation against the referenced JSON reader.</summary>

@@ -1045,6 +1045,15 @@ internal static class EnumerableOwnerTemplate
 
             void ReadJsonItems(Action append, bool hasFirstToken, string seed = "default !")
             {
+                if (!hasFirstToken && context.Text && context.Supports("ReadJsonStringLiteral"))
+                {
+                    w.Line("while (true)");
+                    w.Open();
+                    JsonStringRunReader.ReadLiteral(w, jsonReader, elementOwner, seed);
+                    append();
+                    w.Close();
+                    return;
+                }
                 w.Line(hasFirstToken ? "do" : "while (reader.Read<TLuminProfile>())");
                 w.Open();
                 w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
@@ -1129,6 +1138,9 @@ internal static class EnumerableOwnerTemplate
                         w.Line("    break;");
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
                         w.Line("    continue;");
+                        if (context.Text)
+                            JsonStringRunReader.ListSlots(w, "TLuminProfile", "list", context.Supports("ReadJsonStringRun"),
+                                context.Supports("ReadExistingJsonStrings"));
                         ReadItem("count < list.Count ? list[count] : default!", selected: true);
                         w.Line("if (count < list.Count)");
                         w.Line("    list[count] = item;");
@@ -1404,6 +1416,8 @@ internal static class EnumerableOwnerTemplate
             w.Line("do");
             w.Open();
             w.Line("reader.Read<TLuminProfile>();");
+            if (context.Text && context.Supports("ReadExistingJsonStringArray"))
+                JsonStringRunReader.ArraySlots(w, "new global::System.Span<string>(" + array + ", index, length - index)");
             string slot = memory + ".Add(ref first, (nint)(uint)index)";
             w.Line(directRead == null ? elementOwner + ".Read<TLuminProfile>(ref reader, ref " + slot + ");" : slot + " = " + directRead + ";");
             w.Close();

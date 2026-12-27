@@ -68,6 +68,11 @@ internal static class QueueOwnerFile
         w.Indented(() => w.Line("return true;"));
         w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd)");
         w.Indented(() => w.Line("continue;"));
+        if (c.Supports("ReadExistingJsonStringArray"))
+        {
+            w.Line("int taken = reader.ReadExistingStringRun<TLuminProfile>(slots.Slice(filled));");
+            w.Line("if (taken != 0) { filled += taken; continue; }");
+        }
         w.Line(serializer + ".LuminRoots_String.RootReadJson<TLuminProfile>(ref reader, ref slots[filled]);");
         w.Line("reader.CompleteValue();");
         w.Line("filled++;");
