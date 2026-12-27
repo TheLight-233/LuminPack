@@ -665,6 +665,9 @@ internal static class FormatterCapabilities
             if (FormatterConcurrentTraits.HasBagSnapshot(compilation, false))
             {
                 result.Add("BagSnapshot");
+                if (modern && !unity && named.TypeArguments[0].IsReferenceType &&
+                    FormatterConcurrentTraits.HasBagReferenceSnapshot(compilation, named))
+                    result.Add("BagReferenceSnapshot");
                 if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String)
                     result.Add("BagStringRefill");
             }

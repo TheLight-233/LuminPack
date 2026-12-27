@@ -455,7 +455,18 @@ internal sealed partial class EnumerableOwnerContext
     /// <param name = "local">The local used by this operation.</param>
     internal void BagSnapshotWrite(string local)
     {
-        ConcurrentBagOwnerFile.AcquireSnapshot(W, local, Supports("BagSnapshot"));
+        bool capture = Supports("BagReferenceSnapshot");
+        string items = capture ? "snapshot" : "new global::System.ReadOnlySpan<" + Scalar + ">(snapshot, 0, count)";
+        if (capture)
+        {
+            const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+            W.Line(access + "BagSnapshotBuffer<" + Scalar + "> buffer = default;");
+            W.Line("var snapshot = " + access + "CaptureConcurrentBagInAddOrder(" + local + ", ref buffer, out var rented);");
+            if (!Forwarded || Text && Supports("WriteCheckedStringSpan"))
+                W.Line("int count = snapshot.Length;");
+        }
+        else
+            ConcurrentBagOwnerFile.AcquireSnapshot(W, local, Supports("BagSnapshot"));
         W.Line("try");
         W.Open();
         if (Text && Supports("WriteCheckedStringSpan"))
@@ -464,14 +475,14 @@ internal sealed partial class EnumerableOwnerContext
             W.Open();
             W.Line("operationState.EnsureAdditionalCapacity(4);");
             W.Line("operationState.WriteCollectionHeader(count);");
-            W.Line("operationState.WriteCheckedStrings<TLuminProfile>(new global::System.ReadOnlySpan<string>(snapshot, 0, count));");
+            W.Line("operationState.WriteCheckedStrings<TLuminProfile>(" + items + ");");
             W.Line("operationState.CheckBuffer();");
             W.Close();
             W.Line("else");
             W.Open();
         }
         if (Forwarded)
-            WriteSpan("new global::System.ReadOnlySpan<" + Scalar + ">(snapshot, 0, count)");
+            WriteSpan(items);
         else
         {
             W.Line("operationState.EnsureAdditionalCapacity(4);");
@@ -487,7 +498,10 @@ internal sealed partial class EnumerableOwnerContext
         W.Close();
         W.Line("finally");
         W.Open();
-        W.Line("if (pooled) global::System.Buffers.ArrayPool<" + Scalar + ">.Shared.Return(snapshot, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Scalar + ">());");
+        if (capture)
+            W.Line("if (rented is not null) global::System.Buffers.ArrayPool<" + Scalar + ">.Shared.Return(rented, clearArray: true);");
+        else
+            W.Line("if (pooled) global::System.Buffers.ArrayPool<" + Scalar + ">.Shared.Return(snapshot, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Scalar + ">());");
         W.Close();
     }
 

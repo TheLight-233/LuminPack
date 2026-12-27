@@ -117,11 +117,67 @@ public static partial class LuminPackCollectionAccess
     }
 
 #if NET8_0_OR_GREATER
-    /// <summary>Holds up to 32 frozen string references without a pool lease.</summary>
+    /// <summary>Provides GC-tracked local storage for a small snapshot of references.</summary>
+    /// <typeparam name="T">The reference type stored in the bag.</typeparam>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     [InlineArray(32)]
-    private struct BagStringSnapshot
+    public struct BagSnapshotBuffer<T> where T : class?
     {
-        private string? _first;
+        private T _first;
+    }
+
+    /// <summary>Captures a concrete bag of references in add order before any element callbacks.</summary>
+    /// <typeparam name="T">The reference type stored in the bag.</typeparam>
+    /// <param name="bag">The source bag.</param>
+    /// <param name="buffer">Private local storage which must outlive use of the snapshot.</param>
+    /// <param name="rented">An optional shared pool lease to clear and return after consuming the snapshot.</param>
+    /// <returns>Exactly the captured elements. All freeze locks have been released.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ReadOnlySpan<T> CaptureConcurrentBagInAddOrder<T>(ConcurrentBag<T> bag,
+        ref BagSnapshotBuffer<T> buffer, out T[]? rented) where T : class?
+    {
+        rented = null;
+        if (!ConcurrentBagStorage<T>.Available)
+        {
+            var copy = bag.ToArray();
+            Array.Reverse(copy);
+            return copy;
+        }
+
+        try
+        {
+            using var frozen = new FrozenBag<T>(bag);
+            return CopyBagReferences(in frozen, buffer, out rented);
+        }
+        catch (Exception error)
+        {
+            if (rented is not null)
+            {
+                ArrayPool<T>.Shared.Return(rented, clearArray: true);
+                rented = null;
+            }
+            LuminPackExceptionHelper.Rethrow(error);
+            return default;
+        }
+    }
+
+    /// <summary>Copies a frozen bag into local storage or a private pool lease in add order.</summary>
+    /// <typeparam name="T">The reference type stored in the bag.</typeparam>
+    /// <param name="frozen">The complete set of locked queues.</param>
+    /// <param name="items">The caller's local snapshot buffer.</param>
+    /// <param name="rented">The lease to clear and return even if the copy fails.</param>
+    /// <returns>The captured elements without unused capacity.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReadOnlySpan<T> CopyBagReferences<T>(scoped in FrozenBag<T> frozen, Span<T> items, out T[]? rented)
+        where T : class?
+    {
+        rented = null;
+        int count = frozen.Count;
+        if (count > items.Length)
+            items = rented = ArrayPool<T>.Shared.Rent(count);
+        items = items.Slice(0, count);
+        CopyBagSnapshot(in frozen, items, addOrder: true);
+        return items;
     }
 
     /// <summary>Captures a concrete bag in add order before writing a UTF-16 length record.</summary>
@@ -133,19 +189,13 @@ public static partial class LuminPackCollectionAccess
         if (bag is null || bag.GetType() != typeof(ConcurrentBag<string?>) || !ConcurrentBagStorage<string?>.Available)
             return null;
 
-        BagStringSnapshot local = default;
+        BagSnapshotBuffer<string?> buffer = default;
         string?[]? rented = null;
         try
         {
-            Span<string?> items = local;
+            scoped ReadOnlySpan<string?> items;
             using (var frozen = new FrozenBag<string?>(bag))
-            {
-                int count = frozen.Count;
-                if (count > items.Length)
-                    items = rented = ArrayPool<string?>.Shared.Rent(count);
-                items = items.Slice(0, count);
-                CopyBagSnapshot(in frozen, items, addOrder: true);
-            }
+                items = CopyBagReferences(in frozen, buffer, out rented);
             // Encoding and any writer growth happen only after all queue locks have been released.
             if (items.Length > StringSequenceLimit)
                 return LuminPackWriter.ContinueStringRun(items, 0, default);

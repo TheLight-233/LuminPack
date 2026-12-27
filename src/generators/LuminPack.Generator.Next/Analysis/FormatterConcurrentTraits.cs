@@ -1126,6 +1126,41 @@ internal static class FormatterConcurrentTraits
                     bag.OriginalDefinition.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks that local storage and the reference snapshot helper agree on their type and lifetime.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="bag">The closed framework bag type.</param>
+    /// <returns>Whether the local snapshot can be used for this reference element.</returns>
+    internal static bool HasBagReferenceSnapshot(Compilation compilation, INamedTypeSymbol bag)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var buffer = owner?.GetTypeMembers("BagSnapshotBuffer", 1).SingleOrDefault();
+        var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
+        if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || span is null ||
+            buffer is not { TypeKind: TypeKind.Struct, DeclaredAccessibility: Accessibility.Public } ||
+            !ReferenceOnly(buffer.TypeParameters[0]))
+            return false;
+
+        var element = bag.TypeArguments[0];
+        var same = SymbolEqualityComparer.Default;
+        foreach (var method in owner.GetMembers("CaptureConcurrentBagInAddOrder").OfType<IMethodSymbol>())
+        {
+            if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, Parameters.Length: 3 } ||
+                method.ReturnsByRef || method.ReturnsByRefReadonly || !ReferenceOnly(method.TypeParameters[0]))
+                continue;
+            var closed = method.Construct(element);
+            var p = closed.Parameters;
+            if (p[0].RefKind == RefKind.None && same.Equals(p[0].Type, bag) &&
+                p[1].RefKind == RefKind.Ref && same.Equals(p[1].Type, buffer.Construct(element)) &&
+                p[2].RefKind == RefKind.Out && same.Equals(p[2].Type, compilation.CreateArrayTypeSymbol(element)) &&
+                same.Equals(closed.ReturnType, span.Construct(element)))
+                return true;
+        }
+        return false;
+
+        static bool ReferenceOnly(ITypeParameterSymbol parameter) =>
+            parameter.HasReferenceTypeConstraint && !parameter.HasConstructorConstraint && parameter.ConstraintTypes.IsEmpty;
+    }
+
     /// <summary>Checks the exact lease or raw snapshot API before selecting it.</summary>
     /// <param name = "compilation">The actual runtime metadata.</param>
     /// <param name = "raw">Whether to check direct unmanaged output.</param>

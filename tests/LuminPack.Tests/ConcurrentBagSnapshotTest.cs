@@ -213,6 +213,38 @@ public sealed class ConcurrentBagSnapshotTest
 #endif
 
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks the local and leased snapshots retain the same references after the source changes.</summary>
+    [Fact]
+    public void ReferenceSnapshotsRemainIndependentOfTheBag()
+    {
+        foreach (int count in new[] { 0, 1, 31, 32, 33, 128 })
+        {
+            var items = new object?[count];
+            for (int i = 0; i < items.Length; ++i)
+                items[i] = i % 5 == 1 ? null : new object();
+            var bag = new ConcurrentBag<object?>(items);
+            LuminPackCollectionAccess.BagSnapshotBuffer<object?> buffer = default;
+            var snapshot = LuminPackCollectionAccess.CaptureConcurrentBagInAddOrder(bag, ref buffer, out var rented);
+            try
+            {
+                bag.Clear();
+                bag.Add(new object());
+                Assert.Equal(items.Length, snapshot.Length);
+                for (int i = 0; i < items.Length; ++i)
+                    Assert.Same(items[i], snapshot[i]);
+#if NET10_0_OR_GREATER
+                if (ExpectsSingleQueue)
+                    Assert.Equal(count > 32, rented is not null);
+#endif
+            }
+            finally
+            {
+                if (rented is not null)
+                    ArrayPool<object?>.Shared.Return(rented, clearArray: true);
+            }
+        }
+    }
+
     /// <summary>Checks empty, local and pooled string snapshots, including an oversized final record.</summary>
     [Fact]
     public void StringBagsPublishOneCompleteReversedSnapshot()
