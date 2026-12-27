@@ -1189,6 +1189,19 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
                         EmitLocalLoop("WriteEnumerated", dictionary, access + "EnumerateConcurrentDictionary(items)");
                     }
+                    else if (context.Supports("JsonSortedTraversal"))
+                    {
+                        w.Line("if (global::LuminPack.Utility.LuminTreeStorage.TryGetSortedTraversal(value, out var traversal))");
+                        w.Open();
+                        w.Line("while (traversal.TryTake(out var item))");
+                        w.Open();
+                        pairWriter.Write("item.Key", "item.Value");
+                        w.Close();
+                        w.Close();
+                        w.Line("else");
+                        w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
+                        EmitLocalLoop("WriteEnumerated", dictionary);
+                    }
                     else if (context.Supports("SortedListTraversal"))
                     {
                         w.Line("if (value.GetType() == typeof(" + dictionary + ") &&");

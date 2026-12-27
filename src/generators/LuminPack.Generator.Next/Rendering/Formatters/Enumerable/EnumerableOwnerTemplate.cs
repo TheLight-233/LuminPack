@@ -950,6 +950,7 @@ internal static class EnumerableOwnerTemplate
                         bool scopedFallback = context.Supports("CopyImmutableHashTree") || context.Supports("CopyImmutableSortedTree") ||
                             context.Supports("CopyImmutableListTree");
                         bool entryTraversal = fact.Family.Kind == CollectionKind.HashSet && context.Supports("JsonHashSetTraversal");
+                        bool sortedTraversal = context.Supports("JsonSortedTraversal");
                         bool outlineWrapper = fact.Family.Kind == CollectionKind.Wrapper && scalar == "string" &&
                             context.Supports("WrapperJsonStorage") && context.Supports("JsonStringElement");
                         if (entryTraversal)
@@ -963,9 +964,22 @@ internal static class EnumerableOwnerTemplate
                             w.Line("else");
                             w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
                         }
+                        else if (sortedTraversal)
+                        {
+                            w.Line("if (global::LuminPack.Utility.LuminTreeStorage.TryGetSortedTraversal(value, out var traversal))");
+                            w.Open();
+                            w.Line("bool isFirst = true;");
+                            w.Line("while (traversal.TryTake(out var item))");
+                            w.Open();
+                            JsonSequenceElementWriter.Emit(w, set, sequence, scalar, elementOwner);
+                            w.Close();
+                            w.Close();
+                            w.Line("else");
+                            w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
+                        }
                         else if (outlineWrapper)
                             w.Line("WriteEnumerated(ref writer, value);");
-                        if (entryTraversal || outlineWrapper)
+                        if (entryTraversal || sortedTraversal || outlineWrapper)
                         {
                             w.Blank();
                             w.Line(w.MethodImpl("NoInlining"));
@@ -996,7 +1010,7 @@ internal static class EnumerableOwnerTemplate
                         w.Close();
                         if (scopedFallback)
                             w.Close();
-                        if (entryTraversal || outlineWrapper)
+                        if (entryTraversal || sortedTraversal || outlineWrapper)
                             w.Close();
                     }
                     w.Blank();

@@ -713,6 +713,10 @@ internal static class FormatterCapabilities
                 FormatterRuntimeTraits.HasStaging(compilation))
                 result.Add("JsonSortedConstruction");
         }
+        if (modern && !unity && (definition == "System.Collections.Generic.SortedDictionary" ||
+            definition == "System.Collections.Generic.SortedSet" && named.TypeArguments[0].IsReferenceType) &&
+            FormatterRuntimeTraits.HasSortedTraversal(compilation, named))
+            result.Add("JsonSortedTraversal");
         if (definition == "System.Collections.Generic.SortedSet")
         {
             var element = named.TypeArguments[0];

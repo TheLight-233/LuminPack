@@ -582,6 +582,40 @@ internal static class FormatterRuntimeTraits
             SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[index - 1]);
     }
 
+    /// <summary>Checks the matching sorted traversal factory and its item or complete-pair step.</summary>
+    /// <param name="compilation">The consumer's framework and runtime metadata.</param>
+    /// <param name="source">The closed sorted set or dictionary.</param>
+    /// <returns>Whether a verified tree can supply entries to the existing generated JSON loop.</returns>
+    internal static bool HasSortedTraversal(Compilation compilation, INamedTypeSymbol source)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var cursor = owner?.GetTypeMembers("SortedTraversal", 1).SingleOrDefault();
+        var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+        if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } ||
+            cursor is not { IsRefLikeType: true, DeclaredAccessibility: Accessibility.Public } || pair is null ||
+            !cursor.GetMembers("TryTake").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, Arity: 0, DeclaredAccessibility: Accessibility.Public, Parameters.Length: 1,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+                method.Parameters[0].RefKind == RefKind.Out &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, cursor.TypeParameters[0])))
+            return false;
+        foreach (var method in owner.GetMembers("TryGetSortedTraversal").OfType<IMethodSymbol>())
+        {
+            if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Parameters.Length: 2,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } ||
+                method.Arity != source.Arity || method.Parameters[0].RefKind != RefKind.None || method.Parameters[1].RefKind != RefKind.Out ||
+                method.TypeParameters.Any(t => t.HasValueTypeConstraint || t.HasReferenceTypeConstraint || t.HasConstructorConstraint ||
+                    t.HasNotNullConstraint && (method.Arity != 2 || t.Ordinal != 0) || !t.ConstraintTypes.IsEmpty))
+                continue;
+            var args = method.TypeParameters.Cast<ITypeSymbol>().ToArray();
+            var item = args.Length == 1 ? args[0] : pair.Construct(args);
+            if (SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, source.OriginalDefinition.Construct(args)) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, cursor.Construct(item)))
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Checks both halves of the checked sorted-list traversal.</summary>
     /// <param name="compilation">The consumer's referenced runtime.</param>
     /// <returns>Whether the runtime can capture and validate the matching sorted-list storage.</returns>

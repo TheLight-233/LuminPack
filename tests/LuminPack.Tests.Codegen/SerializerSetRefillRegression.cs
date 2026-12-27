@@ -18,7 +18,8 @@ internal static class SerializerSetRefillRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[] helpers = ["TryRefillStringSet", "TryReadJsonStringSet", "ClearSortedSet", "TryRefillSortedSet",
             "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo", "TryReadRetainedIntegerSetJson", "TryReadPreparedStringSet",
-            "TryReadPreparedStringMap", "LuminFrozenConstruction.RentSet", "LuminFrozenConstruction.ReturnDictionary"];
+            "TryReadPreparedStringMap", "LuminFrozenConstruction.RentSet", "LuminFrozenConstruction.ReturnDictionary",
+            "TryGetSortedTraversal", "SortedTraversal`1.TryTake"];
         var variants = helpers.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -53,6 +54,10 @@ internal static class SerializerSetRefillRegression
                     throw new InvalidOperationException("Incomplete frozen builder contract in " + mode + " without " + removed);
                 if (generated.Any(s => !RentsFrozenSet(s) && s.Contains(".TryReadPreparedStringSet<", StringComparison.Ordinal)) != prepared)
                     throw new InvalidOperationException("Incomplete prepared string set contract in " + mode + " without " + removed);
+                bool sortedTraversal = removed is not ("TryGetSortedTraversal" or "SortedTraversal`1.TryTake");
+                if (all.Contains(".TryGetSortedTraversal(value, out var traversal)", StringComparison.Ordinal) != sortedTraversal ||
+                    all.Contains("traversal.TryTake(out var item)", StringComparison.Ordinal) != sortedTraversal)
+                    throw new InvalidOperationException("Incomplete sorted JSON traversal in " + mode + " without " + removed);
                 bool reuseSet = removed is not ("ClearSortedSet" or "TryRefillSortedSet" or "TryCopyTo");
                 bool reuseMap = removed is not ("ClearSortedDictionary" or "RefillSortedDictionary" or "TryCopyTo");
                 if (all.Contains(".TryReadRetainedIntegerSetJson<", StringComparison.Ordinal) != (removed != "TryReadRetainedIntegerSetJson") ||
@@ -99,6 +104,9 @@ internal static class SerializerSetRefillRegression
             public static void Trees(byte[] bytes, string json, ref SortedSet<int> numbers, ref SortedSet<string> words,
                 ref SortedDictionary<string, int> map, ref SortedDictionary<long, string> other, ref SortedList<int, string> list)
             {
+                _ = LuminPackSerializer.SerializeJson(words);
+                _ = LuminPackSerializer.SerializeJson(map);
+                _ = LuminPackSerializer.SerializeJson(other);
                 LuminPackSerializer.Deserialize(bytes, ref numbers);
                 LuminPackSerializer.Deserialize(bytes, ref words);
                 LuminPackSerializer.Deserialize(bytes, ref map);

@@ -945,6 +945,49 @@ public class JsonStreamingWriterTest
         /// <inheritdoc/>
         public int GetHashCode(string obj) => 0;
     }
+
+    /// <summary>Checks the version after a callback changes the current item, including the final iteration.</summary>
+    /// <param name="map">Whether to exercise complete property capture instead of single items.</param>
+    /// <param name="single">Whether the first item is also the last.</param>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void SortedWritersStopAfterTheCapturedItem(bool map, bool single)
+    {
+        var pairs = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["aaa"] = "original" };
+        var items = new SortedSet<string>(StringComparer.Ordinal) { "aaa" };
+        if (!single)
+        {
+            pairs.Add("bbb", "old");
+            items.Add("bbb");
+        }
+        var output = new ChunkWriter();
+        var writer = new LuminPackJsonWriter(output, default!, 3);
+        output.OnGetMemory = () =>
+        {
+            output.OnGetMemory = null;
+            pairs["aaa"] = "replacement";
+            pairs.Add("ccc", "added");
+            items.Add("ccc");
+        };
+        bool failed = false;
+        try
+        {
+            if (map)
+                LuminPackSerializer.SerializeJson<SortedDictionary<string, string>, TestUtf8Length>(ref writer, in pairs);
+            else
+                LuminPackSerializer.SerializeJson<SortedSet<string>, TestUtf8Length>(ref writer, in items);
+        }
+        catch (InvalidOperationException)
+        {
+            failed = true;
+        }
+        Assert.True(failed);
+        writer.FlushToBufferWriter();
+        Assert.Equal(map ? "{\"aaa\":\"original\"" : "[\"aaa\"", Encoding.UTF8.GetString(output.ToArray()));
+    }
 #endif
 
     /// <summary>Verifies raw fragments and escaped property names cross chunks.</summary>
