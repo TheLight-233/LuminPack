@@ -391,16 +391,28 @@ internal static class ContiguousOwnerFile
                 w.Line("if (freshLength < 0)");
                 w.Indented(() => w.Line("return;"));
                 w.Line("var freshItems = reader.CreateFreshListArray<" + element.Type + ">(freshLength, out value);");
+                // Keep the checked input window in locals through allocating fixed cases. Publish the
+                // tag before construction and the payload cursor before storing each completed element.
+                bool freshWindow = localUnion && !freshUnion.UnionReferenced &&
+                    UnionEmitter.UseFixedSlotLoop(freshUnion, Array.TrueForAll(fixedUnionReads, static read => read.SharedBlock.HasValue));
                 w.Line("if (freshLength != 0)");
                 w.Open();
+                if (freshWindow)
+                {
+                    w.Line(w.A("LuminPackReader") + " freshReader = default;");
+                    w.Line("reader.CopyTo(ref freshReader);");
+                }
                 w.Line("ref var first = ref " + Marshal + ".GetNotNullArrayReference(freshItems);");
                 w.Line("int i = 0;");
                 w.Line("do");
                 w.Open();
                 w.Line(element.Type + " item = default!;");
                 string listSlot = Unsafe + ".Add(ref first, (nint)(uint)i)";
-                UnionEmitter.FreshElementRead(freshUnion, w, "item", "freshEnd", fixedReads: fixedUnionReads, listSlot: listSlot);
+                UnionEmitter.FreshElementRead(freshUnion, w, "item", "freshEnd", fixedReads: fixedUnionReads,
+                    listSlot: listSlot, freshWindow: freshWindow);
                 w.Line("freshEnd:");
+                if (freshWindow)
+                    w.Line("reader.Cursor = ref freshReader.Cursor;");
                 w.Line(listSlot + " = item;");
                 w.Close();
                 w.Line("while (++i < freshLength);");

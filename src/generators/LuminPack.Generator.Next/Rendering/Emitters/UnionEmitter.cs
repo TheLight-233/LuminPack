@@ -516,16 +516,17 @@ internal static class UnionEmitter
     /// <param name="cursorExit">The completion path for checked blocks and nulls in a mixed collection.</param>
     /// <param name="collectionSlot">Whether an unchanged class reference can skip a slot write barrier.</param>
     /// <param name="directSlot">Whether a zero tag already cleared its slot and a reused case can read in place.</param>
+    /// <param name="freshState">The caller's reader when the fresh loop has a local copy, otherwise null.</param>
     private static void ReadArms(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads,
         SharedBlocks blocks, bool reuse, string reader, string target, string exit, string cursorExit, bool collectionSlot = false,
-        bool directSlot = false)
+        bool directSlot = false, string freshState = null)
     {
         int instances = 0, cursors = 0;
         for (int member = 0; member < model.UnionCases.Length; member++)
         {
             var item = model.UnionCases[member];
             string hash = NameHash(item);
-            string key = reuse && directSlot
+            string key = (reuse && directSlot) || freshState != null
                 ? (item.NameHash & 255u).ToString(CultureInfo.InvariantCulture) + "u when tag == " + hash
                 : hash;
             w.Line("case " + key + ":");
@@ -601,7 +602,11 @@ internal static class UnionEmitter
             }
             else
             {
-                w.Line(target + " = ReadRegisteredCase(ref " + reader + ");");
+                // A fresh list exposes a checked tag and any progress made by the registered reader,
+                // including on failure. Refresh the local window only after the registered call returns.
+                w.Line(target + " = ReadRegisteredCase(ref " + (freshState ?? reader) + ");");
+                if (freshState != null)
+                    w.Line(freshState + ".CopyTo(ref " + reader + ");");
                 w.Line(exit);
             }
             w.Close();
@@ -642,13 +647,17 @@ internal static class UnionEmitter
     /// <param name="reader">The reader local.</param>
     /// <param name="fixedReads">The fixed read plans when another traversal of this owner also needs them.</param>
     /// <param name="listSlot">The current position of a fresh list, or null outside a list loop.</param>
+    /// <param name="freshWindow">Whether the fixed list loop keeps its checked input in a local reader.</param>
     /// <remarks>This is the original fresh Union loop: a collection reading into a new storage array expands the dispatch per
     /// element instead of calling the root's read entry.</remarks>
     internal static void FreshElementRead(PayloadRenderModel model, CodeWriter w, string target, string label, string reader = "reader",
-        BinaryEmitter.UnionCaseRead[] fixedReads = null, string listSlot = null)
+        BinaryEmitter.UnionCaseRead[] fixedReads = null, string listSlot = null, bool freshWindow = false)
     {
         Reject(model, w);
-        ReadTag(model, w, reader);
+        string input = freshWindow ? "freshReader" : reader;
+        ReadTag(model, w, input);
+        if (freshWindow)
+            w.Line(reader + ".Cursor = ref " + input + ".Cursor;");
         // Clear even a fresh slot. A registered reader may already have observed the list.
         if (listSlot != null)
             w.Line("if (tag == 0u) { " + listSlot + " = default; continue; }");
@@ -657,13 +666,21 @@ internal static class UnionEmitter
         var blocks = SharedBlocks.Plan(fixedReads, label + "Block");
         blocks.Declare(model, w, reuse: false);
         w.Line("// Union cases");
-        w.Line("switch (tag)");
+        w.Line(freshWindow ? "switch (tag & 255u)" : "switch (tag)");
         w.Open();
         string exit = "goto " + label + ";";
-        ReadArms(model, w, fixedReads, blocks, false, reader, target, exit, exit, directSlot: listSlot != null);
+        ReadArms(model, w, fixedReads, blocks, false, input, target, exit, exit,
+            directSlot: listSlot != null, freshState: freshWindow ? reader : null);
         w.Close();
-        blocks.Emit(w, reader, reuse: false, target, exit);
+        blocks.Emit(w, input, reuse: false, target, exit);
     }
+
+    /// <summary>Checks whether a large switch consists entirely of checked fixed cases.</summary>
+    /// <param name="model">The local Union root.</param>
+    /// <param name="allFixed">Whether every case supports a checked block read.</param>
+    /// <returns>Whether to select cases by the low hash byte before verifying the full tag.</returns>
+    internal static bool UseFixedSlotLoop(PayloadRenderModel model, bool allFixed) =>
+        allFixed && model.Net8 && !model.Unity && model.UnionCases.Length >= 8;
 
     /// <summary>Emits one traversal of collection slots with the exact Union reader inside its loop.</summary>
     /// <param name="model">The element Union.</param>
@@ -673,7 +690,7 @@ internal static class UnionEmitter
     {
         bool allFixed = fixedReads.All(static read => read.SharedBlock.HasValue);
         // Expand the separate exact-case path only for larger switches, where it shortens the common case.
-        bool directSlot = allFixed && model.Net8 && !model.Unity && model.UnionCases.Length >= 8;
+        bool directSlot = UseFixedSlotLoop(model, allFixed);
         w.Line("if (length != 0) ReadExistingItems(ref reader, items);");
         w.Line(w.MethodImpl("NoInlining"));
         w.Line("static void ReadExistingItems(ref " + w.A("LuminPackReader") + " state, global::System.Span<" + model.GlobalName + "> slots)");

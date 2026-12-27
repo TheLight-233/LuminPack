@@ -584,6 +584,14 @@ internal static class SerializerUnionCursorRegression
                     catch (FormatException) { failed = true; }
                     if (!failed || reader.Position != sizeof(int) || !ReferenceEquals(slots[0], retained) || retained.Y != 42)
                         throw new Exception("A fixed Union array accepted an unknown hash or published a failed slot.");
+
+                    fresh = null;
+                    reader = new LuminPackReader(ref input);
+                    failed = false;
+                    try { LuminPackSerializer.Deserialize(ref reader, ref fresh); }
+                    catch (FormatException) { failed = true; }
+                    if (!failed || reader.Position != 2 * sizeof(int) || fresh?.Count != 4 || fresh[0] != null)
+                        throw new Exception("An unknown fresh Union tag must consume only the length and tag.");
                 }
 
                 private static void CheckFixedSlots()
@@ -621,6 +629,31 @@ internal static class SerializerUnionCursorRegression
                     byte[] wire = LuminPackSerializer.Serialize(shapes);
                     int boundary = sizeof(int) + LuminPackSerializer.Serialize(shapes[0]).Length;
                     int registeredEnd = boundary + LuminPackSerializer.Serialize(shapes[1]).Length;
+                    // Fresh reads expose checked tags immediately and pass the original reader to registrations.
+                    // A registered callback sets options and depth before checking its integer payload.
+                    for (int end = boundary; end <= wire.Length; end++)
+                    {
+                        List<IShape> fresh = null;
+                        ReadOnlySpan<byte> input = wire.AsSpan(0, end);
+                        var reader = new LuminPackReader(ref input);
+                        bool incomplete = false;
+                        try { LuminPackSerializer.Deserialize(ref reader, ref fresh); }
+                        catch (Exception error) when (error is System.IO.InvalidDataException || error.GetType().Name == "LuminPackException")
+                        {
+                            incomplete = true;
+                        }
+                        int callback = boundary + sizeof(uint) + 1;
+                        int consumed = end < boundary + sizeof(uint) ? boundary : end < callback ? callback - 1 :
+                            end < registeredEnd ? callback : end < registeredEnd + sizeof(uint) ? registeredEnd :
+                            end < wire.Length ? registeredEnd + sizeof(uint) : wire.Length;
+                        if (incomplete != (end < wire.Length) || reader.Position != consumed ||
+                            !ReferenceEquals(reader.Options, end < callback ? null : state) || reader.InputDepth != (end < callback ? 0 : 7) ||
+                            fresh?.Count != 3 || fresh[0] is not Point { Y: 6 } ||
+                            (end < registeredEnd ? fresh[1] != null : fresh[1] is not CustomShape { Id: 9 }) ||
+                            (incomplete ? fresh[2] != null : fresh[2] is not Vector { X: 42 }))
+                            throw new Exception("A fresh Union list changed the reader or published an incomplete case at " + end);
+                    }
+
                     foreach (bool array in new[] { false, true })
                     foreach (int end in Enumerable.Range(boundary, registeredEnd - boundary).Append(wire.Length))
                     {
@@ -702,6 +735,10 @@ internal static class SerializerUnionCursorRegression
             cases.Single(method => method.ToString().Contains("StyleRangeWriter.WriteWithPrefix", StringComparison.Ordinal))
                 .AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal),
             "Only a single trailing reference should share the wide Union dispatcher's frame.");
+        Require(generated.Contains("reader.CopyTo(ref freshReader);", StringComparison.Ordinal) &&
+            generated.Contains("reader.Cursor = ref freshReader.Cursor;", StringComparison.Ordinal) &&
+            generated.Contains("item = ReadRegisteredCase(ref reader);", StringComparison.Ordinal),
+            "Fresh fixed Union lists must publish each checked tag and preserve the caller's registered reader.");
         Require(generated.Contains("AreSame(ref slot, ref lastSlot)", StringComparison.Ordinal) &&
             generated.Contains("case 71u when tag == ", StringComparison.Ordinal) &&
             generated.Contains("((object)existing).GetType()", StringComparison.Ordinal),
