@@ -145,6 +145,32 @@ public class DictionaryBucketRangeTest
             Assert.Equal(pair.Value, target[pair.Key]);
     }
 
+    /// <summary>Preserves unread raw pairs stored in an empty destination's entries or buckets before clearing either.</summary>
+    [Fact]
+    public void EmptyScalarRefillPreservesOverlappingPayload()
+    {
+        foreach (int count in new[] { 2, 4, 15, 32 })
+        foreach (int offset in new[] { 0, 1, 3 })
+        foreach (bool useBuckets in new[] { false, true })
+        {
+            var source = Enumerable.Range(1, count).ToDictionary(i => i * 3, i => -i);
+            byte[] wire = LuminPackSerializer.Serialize(source);
+            var target = new Dictionary<int, int>(count * 2 + 4);
+            if (!LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+                return;
+            var original = target;
+            var storage = useBuckets ? MemoryMarshal.AsBytes(view._buckets.AsSpan()) : MemoryMarshal.AsBytes(view._entries.AsSpan());
+            var input = storage.Slice(offset, wire.Length);
+            wire.CopyTo(input);
+
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(input, ref target));
+            Assert.Same(original, target);
+            Assert.Equal(source.ToArray(), target.ToArray());
+            foreach (var pair in source)
+                Assert.Equal(pair.Value, target[pair.Key]);
+        }
+    }
+
     /// <summary>Checks that duplicate-key replay publishes only the successfully added prefix in the original destination.</summary>
     [Fact]
     public void EmptyScalarRefillKeepsPrefixBeforeDuplicate()

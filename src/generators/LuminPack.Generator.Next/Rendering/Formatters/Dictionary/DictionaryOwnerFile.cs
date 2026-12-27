@@ -563,6 +563,7 @@ internal static class DictionaryOwnerFile
                         w.Line("    global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default))");
                         w.Open();
                         ValidateRawPairs("refillSource", "refillBytes");
+                        PreserveRefillSource();
                         w.Line("int refillVersion = existingView._version;");
                         w.Line("var refillView = global::LuminPack.Code.LuminPackMarshal.PrepareDictionaryRefill(value, length);");
                         w.Line("ref var refillRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(refillView._entries!);");
@@ -891,6 +892,26 @@ internal static class DictionaryOwnerFile
             w.Line("int " + byteCount + " = (int)global::System.Math.Min((long)length * " + pairWidth + ", int.MaxValue);");
             w.Line("ref byte " + input + " = ref operationState.Cursor;");
             w.Line("operationState.Advance(" + byteCount + ");");
+        }
+
+        // PrepareDictionaryRefill clears the buckets, then the expanded entries can overtake unread pairs.
+        // Use byte offsets so even an array whose byte length exceeds Int32.MaxValue needs no byte span.
+        void PreserveRefillSource()
+        {
+            const string marshal = "global::LuminPack.Code.LuminPackMarshal";
+            w.Line("if (OverlapsRefill(existingView._entries!, ref refillSource, refillBytes) ||");
+            w.Line("    OverlapsRefill(existingView._buckets!, ref refillSource, refillBytes))");
+            w.Open();
+            w.Line("var saved = " + marshal + ".CreateReadOnlySpan(ref refillSource, refillBytes).ToArray();");
+            w.Line("refillSource = ref " + marshal + ".GetNotNullArrayReference(saved);");
+            w.Close();
+            w.Line("static bool OverlapsRefill<TStorage>(TStorage[] storage, ref byte input, int bytes)");
+            w.Open();
+            w.Line("if (storage is null || storage.Length == 0) return false;");
+            w.Line("ref byte first = ref " + memory + ".As<TStorage, byte>(ref " + marshal + ".GetNotNullArrayReference(storage));");
+            w.Line("long offset = " + memory + ".ByteOffset(ref input, ref first);");
+            w.Line("return offset < bytes && offset > -(long)storage.Length * " + memory + ".SizeOf<TStorage>();");
+            w.Close();
         }
 
         // Both callers have established room for length entries and a complete source block.
