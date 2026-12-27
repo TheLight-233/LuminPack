@@ -337,6 +337,19 @@ internal static class FormatterConcurrentTraits
                     view.Construct(method.TypeParameters[0], method.TypeParameters[1])));
     }
 
+    /// <summary>Checks the optional comparer reference in the probed dictionary view.</summary>
+    /// <param name="compilation">The consumer's runtime and framework references.</param>
+    /// <returns>Whether generated code can inspect the stored comparer of a value-type key.</returns>
+    internal static bool HasDictionaryComparer(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var view = owner?.GetTypeMembers("DictionaryView", 2).SingleOrDefault();
+        var comparer = compilation.GetTypeByMetadataName("System.Collections.Generic.IEqualityComparer`1");
+        return view != null && comparer != null && view.GetMembers("_comparer").OfType<IPropertySymbol>().Any(property =>
+            property is { IsStatic: false, IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public } &&
+            SymbolEqualityComparer.Default.Equals(property.Type, comparer.Construct(view.TypeParameters[0])));
+    }
+
     /// <summary>Checks writable links and publication fields used by the fresh integer-key reader.</summary>
     /// <param name="compilation">The actual runtime reference.</param>
     /// <returns>Whether the closed dictionary view exposes the required storage.</returns>

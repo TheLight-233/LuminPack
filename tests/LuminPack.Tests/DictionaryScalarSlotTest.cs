@@ -95,6 +95,52 @@ public class DictionaryScalarSlotTest
         Assert.Equal(20, custom[2]);
     }
 
+    /// <summary>A short payload updates only complete values, even after an ordered prefix.</summary>
+    [Fact]
+    public void TruncatedRawSlotsPublishCompleteValuesOnly()
+    {
+        var source = new Dictionary<int, long> { [1] = -1, [2] = long.MinValue, [3] = long.MaxValue, [4] = 42 };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        const int width = sizeof(int) + sizeof(long);
+        for (int length = sizeof(int) + width; length < bytes.Length; length++)
+        {
+            var original = new Dictionary<int, long> { [1] = 0, [2] = 0, [3] = 0, [4] = 0 };
+            var target = original;
+            var error = Record.Exception(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, length), ref target));
+            Assert.Equal("LuminPackException", error?.GetType().Name);
+            Assert.Same(original, target);
+            int complete = (length - sizeof(int)) / width;
+            foreach (var pair in source)
+                Assert.Equal(pair.Key <= complete ? pair.Value : 0, target[pair.Key]);
+        }
+    }
+
+    /// <summary>Checks a late ordered miss, a duplicate in the prefix and an explicit key equivalence rule.</summary>
+    [Fact]
+    public void RawSlotMissPreservesThePrefixAndComparer()
+    {
+        var source = new Dictionary<int, int> { [1] = 11, [2] = 22, [4] = 44, [3] = 33 };
+        var bytes = LuminPackSerializer.Serialize(source);
+        var original = new Dictionary<int, int> { [1] = 0, [2] = 0, [3] = 0, [4] = 0 };
+        var target = original;
+        LuminPackSerializer.Deserialize(bytes, ref target);
+        Assert.Same(original, target);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, target.Keys);
+        Assert.Equal(new[] { 11, 22, 33, 44 }, target.Values);
+
+        BitConverter.GetBytes(1).CopyTo(bytes, sizeof(int) + 3 * 2 * sizeof(int));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref target));
+
+        var comparer = EqualityComparer<int>.Create((x, y) => (x & 15) == (y & 15), x => x & 15);
+        var custom = new Dictionary<int, int>(comparer) { [1] = 0, [2] = 0 };
+        var equivalent = LuminPackSerializer.Serialize(new Dictionary<int, int> { [17] = 11, [18] = 22 });
+        LuminPackSerializer.Deserialize(equivalent, ref custom);
+        Assert.Same(comparer, custom.Comparer);
+        Assert.Equal(new[] { 17, 18 }, custom.Keys);
+        Assert.Equal(11, custom[1]);
+        Assert.Equal(22, custom[2]);
+    }
+
     /// <summary>Checks a reused member dictionary inside a reused object refills in place.</summary>
     [Fact]
     public void MemberDictionariesRefillInPlace()

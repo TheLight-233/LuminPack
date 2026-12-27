@@ -241,6 +241,11 @@ internal static class SerializerStableStringDictionaryRegression
                     .Where(item => item.Severity == DiagnosticSeverity.Error)));
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
+            bool dense = omitted != "TryGetDenseDictionaryView";
+            if (generated.Contains("slotView._comparer is null", StringComparison.Ordinal) != dense ||
+                generated.Contains("ReadOtherSlots(ref reader, destination, count, matched)", StringComparison.Ordinal) != dense ||
+                !generated.Contains("ReferenceEquals(value.Comparer", StringComparison.Ordinal))
+                throw new InvalidOperationException("The raw slot prefix lost its comparer or layout guard after hiding " + omitted + ".");
             if (generated.Contains("WriteTextTail<TLuminProfile>(ref writer, ref cursor,", StringComparison.Ordinal) != (omitted.Length == 0) ||
                 generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
                 generated.Contains("width += LuminPackWriter.WriteReservedUtf16Record(", StringComparison.Ordinal) != (omitted.Length == 0) ||

@@ -466,6 +466,8 @@ internal static class FormatterCapabilities
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
         {
+            if (FormatterConcurrentTraits.HasDictionaryComparer(compilation))
+                result.Add("StoredDictionaryComparer");
             ITypeSymbol value = named.TypeArguments[1];
             if (value.SpecialType == SpecialType.System_String || CallbackFree(value))
                 result.Add("DictionaryScalarSlots");

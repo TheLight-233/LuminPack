@@ -141,22 +141,46 @@ internal static class DictionarySlotReuseEmitter
         string pool = "global::System.Buffers.ArrayPool<" + key.Type + ">.Shared";
         const string add = "global::System.Runtime.CompilerServices.Unsafe.Add";
         const string arrayReference = "global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference";
+        bool rawPrefix = scalar && rawPair && set.Options.DenseDictionaryView;
         w.Line("#if NET8_0_OR_GREATER");
-        w.Line("if (global::System.Object.ReferenceEquals(" + target + ".Comparer, global::System.Collections.Generic.EqualityComparer<" + key.Type + ">.Default))");
+        string comparer = "global::System.Object.ReferenceEquals(" + target +
+            ".Comparer, global::System.Collections.Generic.EqualityComparer<" + key.Type + ">.Default)";
+        // A null comparer in the verified value-key layout denotes the built-in default. Keep the public
+        // identity test for runtimes that store it explicitly and for every unrecognized layout.
+        if (set.Options.DenseDictionaryView && model.Supports("StoredDictionaryComparer"))
+        {
+            w.Line("if ((global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(" + target +
+                ", out var slotView) && slotView._comparer is null) ||");
+            w.Line("    " + comparer + ")");
+        }
+        else
+            w.Line("if (" + comparer + ")");
         w.Open();
         w.Line("ReadSlots(ref " + state + ", " + target + ", " + length + ");");
         w.Line(returnOnMatch ? "return;" : "goto operationComplete_RootRead;");
         w.Close();
-        w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        w.Line("static void ReadSlots(ref global::LuminPack.Core.LuminPackReader reader, " + model.Type + " destination, int count)");
+        string parameters = "ref global::LuminPack.Core.LuminPackReader reader, " + model.Type + " destination, int count";
+        w.Line(w.MethodImpl(rawPrefix ? "AggressiveInlining" : "NoInlining"));
+        w.Line("static void ReadSlots(" + parameters + ")");
         w.Open();
+        if (rawPrefix)
+        {
+            // The ordered raw prefix neither rents storage nor invokes callbacks. A mismatch leaves
+            // the cursor at its key. Only the continuation needs the pooled keys and exception region.
+            DensePrefix();
+            w.Line("if (matched != count) ReadOtherSlots(ref reader, destination, count, matched);");
+            w.Close();
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("static void ReadOtherSlots(" + parameters + ", int matched)");
+            w.Open();
+        }
         w.Line(key.Type + "[]? seen = destination.Count == count ? null : " + pool + ".Rent(count);");
         w.Line("try");
         w.Open();
         if (!set.Options.DenseDictionaryView)
             w.Line("int matched = 0;");
-        else if (scalar && rawPair)
-            DensePrefix();
+        else if (rawPrefix)
+            w.Line("if (matched > 0) seen = RecordPrefix(destination, count, matched);");
         else if (leafPrefix || scalar && !rawPair && value.Type == "string" && rawKey)
             DenseReferencePrefix();
         else if (model.Supports("DenseUnionPrefix") && cases.Length != 0 && rawKey)
@@ -217,7 +241,7 @@ internal static class DictionarySlotReuseEmitter
         void DensePrefix()
         {
             w.Line("int matched = 0;");
-            w.Line("if (seen is null && global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(destination, out var view))");
+            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(destination, out var view))");
             w.Open();
             w.Line("if (view._freeCount == 0 && view._count == count)");
             w.Open();
@@ -230,23 +254,22 @@ internal static class DictionarySlotReuseEmitter
             w.Line("ref byte cursor = ref reader.PeekInput((int)payloadWidth, out bool completePayload);");
             w.Line("if (completePayload)");
             w.Open();
-            w.Line("ref var first = ref " + arrayReference + "(view._entries!);");
-            w.Line("do");
+            w.Line("ref var entry = ref " + arrayReference + "(view._entries!);");
+            w.Line("while (true)");
             w.Open();
-            w.Line("ref var entry = ref " + add + "(ref first, (nint)(uint)matched);");
             w.Line(key.Type + " incoming = global::LuminPack.Core.LuminPackReader.Read<" + key.Type + ">(ref cursor);");
             w.Line("if (!global::System.Collections.Generic.EqualityComparer<" + key.Type + ">.Default.Equals(incoming, entry.Key)) break;");
             w.Line("entry.Value = global::LuminPack.Core.LuminPackReader.Read<" + value.Type + ">(ref " + add + "(ref cursor, keyWidth));");
             w.Line("cursor = ref " + add + "(ref cursor, pairWidth);");
+            w.Line("if (++matched == count) break;");
+            w.Line("entry = ref " + add + "(ref entry, 1);");
             w.Close();
-            w.Line("while (++matched < count);");
             // The complete payload proof also covers the matched prefix.
             w.Line("reader.Cursor = ref cursor;");
             w.Close();
             w.Close();
             w.Close();
             w.Close();
-            FinishPrefix();
         }
 
         void DenseReferencePrefix()
