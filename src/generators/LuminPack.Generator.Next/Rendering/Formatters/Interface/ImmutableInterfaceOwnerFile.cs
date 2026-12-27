@@ -589,8 +589,10 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("goto operationComplete_RootRead;");
         w.Close();
         w.Blank();
-        if (c.Text && (c.Sequence.StartsWith(Namespace + "ImmutableHashSet<", System.StringComparison.Ordinal) ||
-            c.Sequence.StartsWith(Namespace + "ImmutableSortedSet<", System.StringComparison.Ordinal)))
+        if (c.Text && (c.Supports("BuildFrameworkImmutableHashSet") && c.Supports("CopyImmutableHashTree") &&
+                c.Sequence.StartsWith(Namespace + "ImmutableHashSet<", System.StringComparison.Ordinal) ||
+            c.Supports("BuildBinaryImmutableSortedSet") && c.Supports("CopyImmutableSortedTree") &&
+                c.Sequence.StartsWith(Namespace + "ImmutableSortedSet<", System.StringComparison.Ordinal)))
         {
             CandidateTextSetRead(c, allowStringSetReader);
             return;

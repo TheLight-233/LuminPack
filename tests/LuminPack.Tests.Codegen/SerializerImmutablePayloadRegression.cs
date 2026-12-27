@@ -21,6 +21,8 @@ internal static class SerializerImmutablePayloadRegression
         const string StringSet = "TryReadImmutableStringSet";
         const string IdentitySet = "TryCreateIdentityImmutableHashSet";
         const string List = "CreateImmutableList";
+        const string HashFactory = "CreateFrameworkImmutableHashSet";
+        const string OrderedJsonSet = "CreateOrderedSetIfSupported";
         const string OrderedSet = "CreateImmutableSortedSet";
         const string Dictionary = "CreateImmutableDictionary";
         const string Queue = "CreateImmutableQueue";
@@ -46,8 +48,8 @@ internal static class SerializerImmutablePayloadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Stack], [Rewrap],
             [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [ChangedStrings], [JsonArray], [JsonSpan], [JsonChain], [TextQueue], [OrderedSet], [JsonHash], [JsonSeed], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
-                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, JsonHash, JsonSeed, JsonSorted, JsonArray, JsonSpan, JsonChain, TextQueue], []];
+            [ChangedStrings], [JsonArray], [JsonSpan], [JsonChain], [TextQueue], [OrderedSet], [HashFactory], [OrderedJsonSet], [JsonHash], [JsonSeed], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
+                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, HashFactory, OrderedJsonSet, JsonHash, JsonSeed, JsonSorted, JsonArray, JsonSpan, JsonChain, TextQueue], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -81,7 +83,9 @@ internal static class SerializerImmutablePayloadRegression
                     throw new InvalidOperationException("Stale ordered set span construction in " + mode);
                 if (all.Contains("." + StringMap + "<", StringComparison.Ordinal) == missing.Contains(StringMap))
                     throw new InvalidOperationException("Stale string-key map reader in " + mode);
-                if (all.Contains("." + StringSet + "<", StringComparison.Ordinal) == missing.Contains(StringSet))
+                if (all.Contains("." + StringSet + "<", StringComparison.Ordinal) != (!missing.Contains(StringSet) && !missing.Contains(HashFactory)) ||
+                    all.Contains("." + HashFactory + "(", StringComparison.Ordinal) == missing.Contains(HashFactory) ||
+                    all.Contains("." + OrderedJsonSet + "<string>", StringComparison.Ordinal) == missing.Contains(OrderedJsonSet))
                     throw new InvalidOperationException("Stale immutable string set reader in " + mode);
                 if (all.Contains("." + Queue + "<int>(", StringComparison.Ordinal) == missing.Contains(Queue) ||
                     all.Contains("." + Stack + "(", StringComparison.Ordinal) == missing.Contains(Stack) ||
@@ -268,6 +272,14 @@ internal static class SerializerImmutablePayloadRegression
                 LuminPackSerializer.Deserialize(setBytes, ref setView);
                 if (concreteSet.Count != 32 || !concreteSet.SetEquals(setValues) || !concreteSet.SequenceEqual(setView) || previousSet.Count != 33)
                     throw new Exception("Immutable string set candidate or duplicate handling changed.");
+                var jsonSet = LuminPackSerializer.SerializeJson(setValues);
+                LuminPackSerializer.DeserializeJson(jsonSet, ref concreteSet);
+                LuminPackSerializer.DeserializeJson(jsonSet, ref setView);
+                ImmutableSortedSet<string> sortedSet = null;
+                LuminPackSerializer.DeserializeJson(jsonSet, ref sortedSet);
+                if (concreteSet.Count != 32 || !concreteSet.SetEquals(setValues) || !concreteSet.SequenceEqual(setView) ||
+                    !sortedSet.SequenceEqual(setValues.ToImmutableSortedSet()))
+                    throw new Exception("Immutable JSON set construction changed.");
                 var prior = set;
                 bool truncated = false;
                 try { LuminPackSerializer.Deserialize(members.AsSpan(0, members.Length - 1), ref set); }
