@@ -145,6 +145,38 @@ public sealed class ImmutableHashTraversalTest
         Assert.Equal(default, output[^1]);
     }
 
+    /// <summary>Preserves each reference and the checked prefix across collisions, including a null item.</summary>
+    [Fact]
+    public void ReferenceCollisionsKeepEveryCheckedPrefix()
+    {
+        var items = Enumerable.Range(0, 89).Select(i => new Payload(i * 17 % 89)).Append(null).ToArray();
+        var set = ImmutableHashSet.CreateRange(new ReferenceCollisionComparer(), items);
+        var expected = set.ToArray();
+        var sentinel = new Payload(-1);
+        for (int length = 0; length <= expected.Length; length++)
+        {
+            var output = Enumerable.Repeat<Payload?>(sentinel, expected.Length + 2).ToArray();
+            if (length < expected.Length)
+                Assert.Throws<IndexOutOfRangeException>(() => LuminTreeStorage.CopyTo(set, output.AsSpan(1, length)));
+            else
+                LuminTreeStorage.CopyTo(set, output.AsSpan(1, length));
+            Assert.Same(sentinel, output[0]);
+            for (int i = 0; i < length; i++)
+                Assert.Same(expected[i], output[i + 1]);
+            Assert.All(output.Skip(length + 1), item => Assert.Same(sentinel, item));
+        }
+    }
+
+    /// <summary>Groups distinct references into a few collision lists.</summary>
+    private sealed class ReferenceCollisionComparer : IEqualityComparer<Payload?>
+    {
+        /// <inheritdoc/>
+        public bool Equals(Payload? left, Payload? right) => ReferenceEquals(left, right);
+
+        /// <inheritdoc/>
+        public int GetHashCode(Payload? value) => (value?.Value ?? 0) % 13;
+    }
+
     /// <summary>Retains checked destination stores and their already copied prefix when storage is too short.</summary>
     [Fact]
     public void ShortDestinationsKeepTheirBoundsAndWrittenPrefix()

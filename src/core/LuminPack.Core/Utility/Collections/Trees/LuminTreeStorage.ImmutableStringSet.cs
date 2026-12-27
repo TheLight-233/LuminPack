@@ -183,7 +183,7 @@ public static partial class LuminTreeStorage
         [MethodImpl(MethodImplOptions.NoInlining)]
         private int ReadCollisions(scoped ref LuminPackReader reader, object list, int index, ref bool same)
         {
-            int end = WalkHashAdditional(list, in ImmutableHashSetLayout<string>.Hash.List, ref _items[0], _count, index);
+            int end = WalkAvl(list, in ImmutableHashSetLayout<string>.Hash.List, _items.AsSpan(0, _count), index);
             while (index < end && (!_prefixOnly || same))
             {
                 string prior = _items[index];
