@@ -382,15 +382,16 @@ internal static class FormatterImmutableTraits
 
     /// <summary>Checks that the string map factory accepts a completed pair prefix and a candidate map.</summary>
     /// <param name="compilation">The referenced runtime and collection types.</param>
+    /// <param name="json">Whether the caller needs replacement semantics for duplicate JSON properties.</param>
     /// <returns>Whether the exact optional factory is available.</returns>
-    internal static bool HasSeededDictionaryFactory(Compilation compilation)
+    internal static bool HasSeededDictionaryFactory(Compilation compilation, bool json = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
         var map = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
         var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
         var key = compilation.GetSpecialType(SpecialType.System_String);
         return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && map != null && pair != null &&
-            owner.GetMembers("CreateSeededImmutableDictionary").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers(json ? "CreateSeededJsonImmutableDictionary" : "CreateSeededImmutableDictionary").OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
                 Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
                 method.Parameters.Length == 3 && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&

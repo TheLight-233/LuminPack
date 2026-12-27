@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using LuminPack;
 using LuminPack.Option;
@@ -44,6 +45,109 @@ public sealed class ImmutableJsonMapTest
             Assert.Null(target["x"]);
         }
     }
+
+#if !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Verifies all keys and values before sharing a short map or updating one value.</summary>
+    /// <param name="count">A count near an admission, staging or single-edit boundary.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(257)]
+    public void TextMapReuseChecksEveryPairAndCompletion(int count)
+    {
+        var entries = Enumerable.Range(0, count).ToDictionary(i => "key-" + i.ToString("D3"), i => new string('v', i + 1));
+        var hash = entries.ToImmutableDictionary();
+        var sorted = entries.ToImmutableSortedDictionary();
+        var first = hash;
+        var ordered = sorted;
+        string json = LuminPackSerializer.SerializeJson(hash).Replace("key-", "\\u006bey-");
+        string sortedJson = LuminPackSerializer.SerializeJson(sorted);
+        LuminPackSerializer.DeserializeJson(json, ref hash);
+        LuminPackSerializer.DeserializeJson(sortedJson, ref sorted);
+        Assert.Same(first, hash);
+        Assert.Same(ordered, sorted);
+        string changed = json.Replace("\"v\"", "\"changed\"");
+        string sortedChanged = sortedJson.Replace("\"v\"", "\"changed\"");
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(changed[..^1], ref hash));
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(sortedChanged[..^1], ref sorted));
+        Assert.Same(first, hash);
+        Assert.Same(ordered, sorted);
+        LuminPackSerializer.DeserializeJson(changed, ref hash);
+        LuminPackSerializer.DeserializeJson(sortedChanged, ref sorted);
+        Assert.Equal("v", first["key-000"]);
+        Assert.Equal("v", ordered["key-000"]);
+        Assert.Equal(first.SetItem("key-000", "changed").ToArray(), hash.ToArray());
+        Assert.Equal(ordered.SetItem("key-000", "changed").ToArray(), sorted.ToArray());
+        if (count > 1)
+        {
+            var previous = hash;
+            string several = json.Replace("\"vv\"", "\"other\"");
+            LuminPackSerializer.DeserializeJson(several, ref hash);
+            Assert.Equal("changed", previous["key-000"]);
+            Assert.Equal("v", hash["key-000"]);
+            Assert.Equal("other", hash["key-001"]);
+        }
+    }
+
+    /// <summary>Only an exact default-comparer candidate can supply a reusable result or verified hashes.</summary>
+    [Fact]
+    public void HashCandidatesPreserveJsonDuplicatePolicyAndDefaultComparers()
+    {
+        var original = Enumerable.Range(0, 12).ToImmutableDictionary(i => "k" + i, i => "v" + i);
+        var pairs = original.ToArray();
+        pairs[^1] = new(pairs[0].Key, "latest");
+        var result = LuminTreeStorage.CreateSeededJsonImmutableDictionary(pairs, pairs.Length, original);
+        Assert.Equal(original.Count - 1, result.Count);
+        Assert.Equal("latest", result[pairs[0].Key]);
+        Assert.Throws<ArgumentException>(() => LuminTreeStorage.CreateSeededImmutableDictionary(pairs, pairs.Length, original));
+        string json = "{" + string.Join(",", pairs.Select((p, i) => "\"" +
+            (i == pairs.Length - 1 ? p.Key.Replace("k", "\\u006b") : p.Key) + "\":\"" + p.Value + "\"")) + "}";
+        var target = original;
+        LuminPackSerializer.DeserializeJson(json, ref target);
+        Assert.Equal(result.ToArray(), target.ToArray());
+        var custom = original.WithComparers(StringComparer.OrdinalIgnoreCase, StringComparer.OrdinalIgnoreCase);
+        target = custom;
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(original), ref target);
+        Assert.NotSame(custom, target);
+        Assert.Same(EqualityComparer<string>.Default, target.KeyComparer);
+        Assert.Same(EqualityComparer<string>.Default, target.ValueComparer);
+    }
+
+    /// <summary>Revalidates sorted keys with the active culture before sharing any part of the source.</summary>
+    [Theory]
+    [InlineData(4)]
+    [InlineData(64)]
+    public void SortedJsonMapChecksCurrentCultureBeforeAnEdit(int count)
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            var keys = Enumerable.Range(0, count - 2).Select(i => "name" + i).Append("\u00e4").Append("z").ToArray();
+            var original = keys.ToImmutableSortedDictionary(key => key, key => key.Length);
+            var target = original;
+            string json = LuminPackSerializer.SerializeJson(original.SetItem("z", 97));
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+            var expected = keys.ToImmutableSortedDictionary(key => key, key => key == "z" ? 97 : key.Length);
+            LuminPackSerializer.DeserializeJson(json, ref target);
+            Assert.Equal(expected.ToArray(), target.ToArray());
+            Assert.Equal(97, target["z"]);
+        }
+        catch (CultureNotFoundException)
+        {
+            // A globalization-invariant runtime cannot switch cultures.
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+#endif
 
     /// <summary>Checks multiple property writes, noncanonical order and the default comparer after replacement.</summary>
     [Fact]

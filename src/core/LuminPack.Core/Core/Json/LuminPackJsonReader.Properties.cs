@@ -186,14 +186,15 @@ public ref partial struct LuminPackJsonReader
     /// <param name="seed">The possible key at this position.</param>
     /// <param name="key">The decoded key on success.</param>
     /// <param name="value">The prior value to retain on a match and the decoded value on success.</param>
+    /// <param name="selected">Whether the reader already selected the opening quote of the first name.</param>
     /// <returns>False without moving the reader when either string needs the regular decoder.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryReadLiteralPropertyPair<TOptions>(string? seed, out string key, ref string value)
+    internal bool TryReadLiteralPropertyPair<TOptions>(string? seed, out string key, ref string value, bool selected = false)
         where TOptions : struct, ILuminPackOptions
     {
         key = null!;
         if (!CanUseUtf16Runs<TOptions>() || Depth <= 0 || !IsCurrentContainerObject() ||
-            !TryGetUtf16PropertyHead<TOptions>(out var name, out int end, out int available) || end >= available - 1)
+            !TryGetUtf16PropertyHead<TOptions>(out var name, out int end, out int available, selected) || end >= available - 1)
             return false;
         ref char quote = ref Unsafe.Add(ref Unsafe.As<byte, char>(ref Current), end);
         if (quote != '"')
@@ -219,15 +220,18 @@ public ref partial struct LuminPackJsonReader
     /// <param name="text">The bounded literal name.</param>
     /// <param name="end">The offset of the selected value in UTF-16 code units.</param>
     /// <param name="available">The number of complete code units from the current cursor.</param>
+    /// <param name="selected">Whether the property name token is already current.</param>
     /// <returns>Whether the property has a verified value head.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryGetUtf16PropertyHead<TOptions>(out ReadOnlySpan<char> text, out int end, out int available)
+    private bool TryGetUtf16PropertyHead<TOptions>(out ReadOnlySpan<char> text, out int end, out int available,
+        bool selected = false)
         where TOptions : struct, ILuminPackOptions
     {
         text = default;
         end = available = 0;
-        bool first = CurrentTokenType == JsonTokenType.ObjectStart;
-        if (IsBuiltInStrictJson<TOptions>() && GrammarState != (first ? JsonStateNameOrEnd : JsonStateAfterValue))
+        bool first = selected || CurrentTokenType == JsonTokenType.ObjectStart;
+        if ((selected && CurrentTokenType != JsonTokenType.String) ||
+            (IsBuiltInStrictJson<TOptions>() && GrammarState != (selected ? JsonStateColon : first ? JsonStateNameOrEnd : JsonStateAfterValue)))
             return false;
 
         int prefix = first ? 1 : 2;

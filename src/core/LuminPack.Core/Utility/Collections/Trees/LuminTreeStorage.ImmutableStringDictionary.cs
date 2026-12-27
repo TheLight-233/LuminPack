@@ -19,7 +19,31 @@ public static partial class LuminTreeStorage
     /// <returns>A new immutable map with the default comparers.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static ImmutableDictionary<string, TValue> CreateSeededImmutableDictionary<TValue>(
-        KeyValuePair<string, TValue>[] pairs, int count, ImmutableDictionary<string, TValue>? candidate)
+        KeyValuePair<string, TValue>[] pairs, int count, ImmutableDictionary<string, TValue>? candidate) =>
+        BuildSeededImmutableDictionary(pairs, count, candidate, replace: false);
+
+#if NET8_0_OR_GREATER
+    /// <summary>Builds a JSON map using verified hashes or the ordinary last-property-wins builder.</summary>
+    /// <typeparam name="TValue">The generated intrinsic value type.</typeparam>
+    /// <param name="pairs">The completed private input storage.</param>
+    /// <param name="count">The number of initialized pairs in input order.</param>
+    /// <param name="candidate">The default-key map that supplied the string candidates.</param>
+    /// <returns>A newly published map with the default comparers.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ImmutableDictionary<string, TValue> CreateSeededJsonImmutableDictionary<TValue>(
+        KeyValuePair<string, TValue>[] pairs, int count, ImmutableDictionary<string, TValue>? candidate) =>
+        BuildSeededImmutableDictionary(pairs, count, candidate, replace: true);
+#endif
+
+    /// <summary>Reuses only hashes proved to belong to the complete ordered input.</summary>
+    /// <typeparam name="TValue">The stored value type.</typeparam>
+    /// <param name="pairs">The initialized key and value prefix.</param>
+    /// <param name="count">The checked pair count.</param>
+    /// <param name="candidate">The possible source of the exact ordered keys.</param>
+    /// <param name="replace">Whether a duplicate replaces the previous value on fallback.</param>
+    /// <returns>The default-comparer result with the requested duplicate policy.</returns>
+    private static ImmutableDictionary<string, TValue> BuildSeededImmutableDictionary<TValue>(
+        KeyValuePair<string, TValue>[] pairs, int count, ImmutableDictionary<string, TValue>? candidate, bool replace)
     {
         if (candidate is not null && count >= 8 && count <= pairs.Length && count == candidate.Count &&
             ReferenceEquals(candidate.KeyComparer, EqualityComparer<string>.Default) && ImmutableDictionaryLayout<string, TValue>.Available)
@@ -37,7 +61,7 @@ public static partial class LuminTreeStorage
                 LuminStaging<long>.Return(hashes, count);
             }
         }
-        return CreateImmutableDictionary(pairs, count);
+        return BuildImmutableDictionary(pairs, count, replace);
     }
 
     /// <summary>Matches the first key in each hash bucket in ascending hash order.</summary>

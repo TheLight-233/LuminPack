@@ -15,6 +15,8 @@ internal static class ImmutableDictionaryJsonRead
         const string ns = "global::System.Collections.Immutable.";
         bool sorted = c.Dictionary.StartsWith(ns + "ImmutableSortedDictionary<", System.StringComparison.Ordinal);
         bool properties = DictionaryJsonPropertyReader.Supports(c.Key);
+        bool textKeys = c.Key == "string";
+        string minimum = textKeys ? "1" : "16";
         if (!c.UsesRawOrStringEntries || !c.Supports(sorted ? "CopyImmutableSortedTree" : "CopyImmutableHashTree"))
             return;
 
@@ -45,11 +47,13 @@ internal static class ImmutableDictionaryJsonRead
             w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
         w.Line("var candidate = value as " + concrete + ";");
         w.Line("if (value is null) " + weak + ".TryGetTarget(out candidate);");
-        w.Line("bool same = candidate is { Count: >= 16 and <= 4096 } &&");
+        w.Line("bool same = candidate is { Count: >= " + minimum + " and <= 4096 } &&");
         w.Line("    global::System.Object.ReferenceEquals(candidate.KeyComparer, " + comparer + ") &&");
         w.Line("    global::System.Object.ReferenceEquals(candidate.ValueComparer, " + generic + "EqualityComparer<" + c.Value + ">.Default);");
         w.Line("int count = 0;");
         w.Line("int seeded = same ? candidate!.Count : 0;");
+        if (textKeys)
+            w.Line("int edited = -1;");
         w.Line("var pairs = " + pool + ".Rent(same ? seeded : 16);");
         w.Line("try");
         w.Open();
@@ -65,13 +69,24 @@ internal static class ImmutableDictionaryJsonRead
         w.Line("same &= count == seeded" + (properties ? "" : " && reader.CurrentTokenType == " + token + "ArrayEnd") + ";");
         if (sorted && c.Key == "string")
             ImmutableDictionaryTextRead.VerifyOrder(w, comparer, "count");
-        w.Line("if (same)");
+        w.Line(textKeys ? "if (same && edited < 0)" : "if (same)");
         w.Open();
         w.Line("value = candidate!;");
         w.Line("return;");
         w.Close();
-        w.Line("var result = " + tree + ".CreateJson" + family + "(pairs, count);");
-        w.Line("if (count >= 16 && count <= 4096" + (properties ? "" : " && reader.CurrentTokenType == " + token + "ArrayEnd") +
+        string create = tree + ".CreateJson" + family + "(pairs, count)";
+        if (textKeys)
+        {
+            // SetItem is safe only after the final count, key order, comparers and complete input have matched.
+            w.Line("var result = same ? candidate!.SetItem(pairs[edited].Key, pairs[edited].Value) :");
+            if (!sorted && c.Supports("SeededJsonImmutableDictionary"))
+                // An edit identifies an equal key prefix. A changed first key cannot reuse the stored hashes.
+                w.Line("    edited >= 0 && count == seeded ? " + tree + ".CreateSeededJsonImmutableDictionary(pairs, count, candidate) :");
+            w.Line("    " + create + ";");
+        }
+        else
+            w.Line("var result = " + create + ";");
+        w.Line("if (count >= " + minimum + " && count <= 4096" + (properties ? "" : " && reader.CurrentTokenType == " + token + "ArrayEnd") +
             ") " + weak + ".SetTarget(result);");
         w.Line("value = result;");
         w.Close();
@@ -91,12 +106,23 @@ internal static class ImmutableDictionaryJsonRead
             output.Line(pool + ".Return(pairs, count);");
             output.Line("pairs = larger;");
             output.Close();
-            output.Line("if (!same || count >= seeded || " + Differs(c.Key, "key", "Key") + " ||");
-            output.Line("    " + Differs(c.Value, "itemValue", "Value") + ")");
+            string keyChanged = "!same || count >= seeded || " + Differs(c.Key, "key", "Key");
+            string valueChanged = Differs(c.Value, "itemValue", "Value");
+            string assign = "pairs[count] = new " + c.Pair + "(key!, itemValue);";
+            output.Line("if (" + keyChanged + (textKeys ? "" : " || " + valueChanged) + ")");
             output.Open();
-            output.Line("pairs[count] = new " + c.Pair + "(key!, itemValue);");
+            output.Line(assign);
             output.Line("same = false;");
             output.Close();
+            if (textKeys)
+            {
+                output.Line("else if (" + valueChanged + ")");
+                output.Open();
+                output.Line(assign);
+                output.Line("if (edited < 0 && seeded >= " + (sorted ? "64" : "8") + ") edited = count;");
+                output.Line("else same = false;");
+                output.Close();
+            }
         }
 
         static string Differs(string type, string local, string field) => type == "string" ?

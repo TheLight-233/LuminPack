@@ -33,6 +33,7 @@ internal static class SerializerImmutablePayloadRegression
         const string Borrow = "TryReadSmallNativeSpan";
         const string ChangedStrings = "ReadChangedUtf16LengthStrings";
         const string JsonHash = "CreateJsonImmutableDictionary";
+        const string JsonSeed = "CreateSeededJsonImmutableDictionary";
         const string JsonSorted = "CreateJsonImmutableSortedDictionary";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
@@ -41,8 +42,8 @@ internal static class SerializerImmutablePayloadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Stack], [Rewrap],
             [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [ChangedStrings], [OrderedSet], [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
-                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, JsonHash, JsonSorted], []];
+            [ChangedStrings], [OrderedSet], [JsonHash], [JsonSeed], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
+                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, JsonHash, JsonSeed, JsonSorted], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -69,6 +70,9 @@ internal static class SerializerImmutablePayloadRegression
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
+                if (all.Contains("." + JsonSeed + "(", StringComparison.Ordinal) !=
+                    (!missing.Contains(JsonSeed) && !missing.Contains(JsonHash)))
+                    throw new InvalidOperationException("Stale seeded JSON dictionary selection in " + mode);
                 if (all.Contains("." + OrderedSet + "(items)", StringComparison.Ordinal) == missing.Contains(OrderedSet))
                     throw new InvalidOperationException("Stale ordered set span construction in " + mode);
                 if (all.Contains("." + StringMap + "<", StringComparison.Ordinal) == missing.Contains(StringMap))
@@ -316,6 +320,10 @@ internal static class SerializerImmutablePayloadRegression
                 LuminPackSerializer.DeserializeJson(objectJson, ref readMap);
                 if (!byName.SequenceEqual(readMap))
                     throw new Exception("Incorrect JSON interface map.");
+                IImmutableDictionary<string, string> changedMap = byName.ToImmutableDictionary(pair => pair.Key, pair => pair.Value + "?");
+                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(changedMap), ref readMap);
+                if (!changedMap.SequenceEqual(readMap))
+                    throw new Exception("Incorrect JSON interface map after changing the values.");
                 IImmutableSet<string> nameSet = names.ToImmutableHashSet();
                 var setWire = LuminPackSerializer.Serialize(nameSet);
                 LuminPackSerializer.Deserialize(setWire, ref nameSet);

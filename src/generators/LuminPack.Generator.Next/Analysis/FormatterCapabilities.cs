@@ -393,7 +393,12 @@ internal static class FormatterCapabilities
                     FormatterImmutableTraits.HasSeededDictionaryFactory(compilation))
                     result.Add("SeededImmutableDictionary");
                 if (result.Contains("CollectionStaging") && FormatterImmutableTraits.HasStagedDictionaryFactory(compilation, concrete, json: true))
+                {
                     result.Add("JsonImmutableMap");
+                    if (concrete == "ImmutableDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                        FormatterImmutableTraits.HasSeededDictionaryFactory(compilation, json: true))
+                        result.Add("SeededJsonImmutableDictionary");
+                }
             }
             if (modern && !unity && concrete == "ImmutableDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
                 named.TypeArguments[1].IsReferenceType && named.TypeArguments[1].SpecialType != SpecialType.System_String &&

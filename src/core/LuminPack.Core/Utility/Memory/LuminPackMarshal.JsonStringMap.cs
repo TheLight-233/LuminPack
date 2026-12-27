@@ -80,7 +80,7 @@ public static partial class LuminPackMarshal
         string? prior, out string key, out string value) where TOptions : struct, ILuminPackOptions
     {
         value = prior!;
-        if (!selected && reader.TryReadLiteralPropertyPair<TOptions>(seed, out key, ref value))
+        if (reader.TryReadLiteralPropertyPair<TOptions>(seed, out key, ref value, selected))
             return true;
         if (!ReadJsonDictionaryKey<TOptions>(ref reader, seed, selected, out key))
             return false;
