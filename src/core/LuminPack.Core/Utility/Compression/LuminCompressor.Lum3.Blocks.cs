@@ -66,14 +66,32 @@ public static partial class LuminCompressor
                     if (count > 0)
                     {
                         int commands = count / 4;
-                        Split(ref At(ref MemoryMarshal.GetReference(tmp), size - count), ref MemoryMarshal.GetReference(planes), commands);
-                        for (int j = 0; j < 4; j++)
+                        ref byte words = ref At(ref MemoryMarshal.GetReference(tmp), size - count);
+                        ref byte workspace = ref MemoryMarshal.GetReference(planes);
+                        if (turbo)
                         {
-                            var plane = planes.Slice(j * commands, commands);
-                            bool ok = turbo ? WriteQuickStream(plane, commands, ref output, j >= 2) :
-                                WriteStream(plane, commands, ref output, j < 2 ? offsetSaving : 0);
-                            if (!ok)
+                            // The two distance planes are always raw. Reserve both headers
+                            // and write the unzipped bytes straight into their final positions.
+                            int second = commands + 4;
+                            if (output.Length < 2 * second)
                                 return 0;
+                            ref byte frame = ref MemoryMarshal.GetReference(output);
+                            W32(ref frame, 0, 0);
+                            W32(ref frame, second, 0);
+                            Split(ref words, ref At(ref frame, 4), ref At(ref frame, second + 4),
+                                ref workspace, ref At(ref workspace, commands), commands);
+                            output = output.Slice(2 * second);
+                            if (!WriteLengths(planes, commands, ref output)
+                                || !WriteLengths(planes.Slice(commands), commands, ref output))
+                                return 0;
+                        }
+                        else
+                        {
+                            Split(ref words, ref workspace, ref At(ref workspace, commands),
+                                ref At(ref workspace, 2 * commands), ref At(ref workspace, 3 * commands), commands);
+                            for (int j = 0; j < 4; j++)
+                                if (!WriteStream(planes.Slice(j * commands), commands, ref output, j < 2 ? offsetSaving : 0))
+                                    return 0;
                         }
                     }
                     offset += size;
@@ -90,13 +108,12 @@ public static partial class LuminCompressor
         /// <param name="s">The beginning of the input range.</param>
         /// <param name="n">The number of bytes in the logical block.</param>
         /// <param name="output">The destination for the encoded or restored bytes.</param>
-        /// <param name="lengths">Whether the stream can use the packed length representation.</param>
         /// <returns>True on success.</returns>
-        private static bool WriteQuickStream(ReadOnlySpan<byte> s, int n, ref Span<byte> output, bool lengths)
+        private static bool WriteLengths(ReadOnlySpan<byte> s, int n, ref Span<byte> output)
         {
             if (output.Length < 4 + n)
                 return false;
-            int size = lengths ? Lengths.Pack(s, n, output[4..]) : 0;
+            int size = Lengths.Pack(s, n, output[4..]);
             BinaryPrimitives.WriteInt32LittleEndian(output, -size);
             if (size == 0)
             {
@@ -164,25 +181,30 @@ public static partial class LuminCompressor
                         if (data < 16384)
                             ThrowInvalidData();
                         int mid = (data + 1) >> 1;
-                        ReadStream(ref input, planes, mid);
-                        ReadStream(ref input, planes.Slice(mid), data - mid);
+                        ReadPlane(ref input, planes.Slice(0, mid), copyRaw: true);
+                        ReadPlane(ref input, planes.Slice(mid, data - mid), copyRaw: true);
                         Invert(planes, data, target);
                     }
                     else
-                        ReadStream(ref input, target, data);
+                        ReadPlane(ref input, target, copyRaw: true);
                     if (count != 0)
                     {
                         int commands = count / 4;
-                        for (int j = 0; j < 4; j++)
-                            ReadStream(ref input, planes.Slice(j * commands), commands, j >= 2);
-                        Join(ref At(ref MemoryMarshal.GetReference(tmp), data), ref MemoryMarshal.GetReference(planes), commands);
+                        // Raw planes remain in the input. Each coded plane has a disjoint
+                        // scratch range until Join has consumed all four command bytes.
+                        var low = ReadPlane(ref input, planes.Slice(0, commands));
+                        var high = ReadPlane(ref input, planes.Slice(commands, commands));
+                        var literals = ReadPlane(ref input, planes.Slice(2 * commands, commands), lengths: true);
+                        var matches = ReadPlane(ref input, planes.Slice(3 * commands, commands), lengths: true);
+                        Join(ref At(ref MemoryMarshal.GetReference(tmp), data),
+                            ref MemoryMarshal.GetReference(low), ref MemoryMarshal.GetReference(high),
+                            ref MemoryMarshal.GetReference(literals), ref MemoryMarshal.GetReference(matches), commands);
                         Decode<WideProfile>(tmp.Slice(0, data + count), inspect ? default : output.Slice(offset, size), size, inspect, count);
                     }
                     offset += size;
                 }
                 if (!input.IsEmpty)
                     ThrowInvalidData();
-
             }
             finally
             {
@@ -190,37 +212,43 @@ public static partial class LuminCompressor
             }
         }
 
-        /// <summary>Checks both compressed and decoded byte counts before consuming a single plane.</summary>
-        /// <param name="input">The input for this operation.</param>
-        /// <param name="target">The destination range.</param>
-        /// <param name="n">The number of bytes in the logical block.</param>
-        /// <param name="lengths">Whether the stream can use the packed length representation.</param>
-        private static void ReadStream(ref ReadOnlySpan<byte> input, Span<byte> target, int n, bool lengths = false)
+        /// <summary>Checks the plane size and returns raw bytes directly from the frame when possible.</summary>
+        /// <param name="input">The unread portion of the frame.</param>
+        /// <param name="output">The destination with the exact expected decoded length.</param>
+        /// <param name="lengths">Whether this plane accepts packed lengths.</param>
+        /// <param name="copyRaw">True when the caller needs a contiguous range in output even for raw planes.</param>
+        /// <returns>The plane in the input frame or in the supplied destination.</returns>
+        private static ReadOnlySpan<byte> ReadPlane(ref ReadOnlySpan<byte> input, Span<byte> output,
+            bool lengths = false, bool copyRaw = false)
         {
+            int n = output.Length;
             if (input.Length < 4)
                 ThrowInvalidData();
             int size = BinaryPrimitives.ReadInt32LittleEndian(input);
             input = input[4..];
-            var output = target.Slice(0, n);
             if (size == 0)
             {
                 if (n > input.Length)
                     ThrowInvalidData();
-                input[..n].CopyTo(output);
+                var raw = input[..n];
                 input = input[n..];
-                return;
+                if (!copyRaw)
+                    return raw;
+                raw.CopyTo(output);
+                return output;
             }
             if (size < 0)
             {
-                if (!lengths || size < -input.Length || !Lengths.Unpack(input[..-size], target, n))
+                if (!lengths || size < -input.Length || !Lengths.Unpack(input[..-size], output, n))
                     ThrowInvalidData();
                 input = input[-size..];
-                return;
+                return output;
             }
             if (size >= n || size > input.Length || n < 1024)
                 ThrowInvalidData();
             Huffman.Unpack(input[..size], output);
             input = input[size..];
+            return output;
         }
     }
 }

@@ -13,6 +13,7 @@ internal static class CompressionSafetyPerfTest
     {
         RunCase(results, nameof(TurboFrames), TurboFrames);
         RunCase(results, nameof(TurboEntropyTables), TurboEntropyTables);
+        RunCase(results, nameof(TurboMixedCommandPlanes), TurboMixedCommandPlanes);
         RunCase(results, nameof(TurboTemplateFieldLimit), TurboTemplateFieldLimit);
         RunCase(results, nameof(RejectMalformedLum3), RejectMalformedLum3);
         RunCase(results, nameof(LargeWindowMaintainsCompressionAndRoundTrips),
@@ -99,6 +100,53 @@ internal static class CompressionSafetyPerfTest
             frame.AsSpan(table, 128).Fill(pair);
             ExpectInvalidFrame(frame, "Invalid, oversubscribed or empty code lengths were accepted.");
         }
+    }
+
+    /// <summary>Combines raw distance planes with escapes in both halves of a length vector and a scalar tail.</summary>
+    private static void TurboMixedCommandPlanes()
+    {
+        const int groups = 128, tail = 15, commands = groups * 16 + tail;
+        const int data = commands + 5, packed = groups * (8 + 4) + tail + 8;
+        const int low = 21 + data, high = low + 4 + commands;
+        const int literals = high + 4 + commands, matches = literals + 4 + commands;
+        const int size = data + 4 * commands + groups * (15 + 16 + 17 + 18) + tail * 2;
+        byte[] frame = new byte[matches + 4 + packed];
+        "LUM3"u8.CopyTo(frame);
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(4), size);
+        frame[8] = 6;
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(9), data);
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(13), commands * 4);
+        // Zero distance bytes encode a distance of one. Each match repeats its own literal.
+        frame.AsSpan(literals + 4, commands).Fill(1);
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(matches), -packed);
+        int escapes = matches + 4 + groups * 8;
+        for (int g = 0; g < groups; g++)
+        {
+            int pair = matches + 4 + g * 8;
+            frame[pair] = frame[pair + 5] = 0x0F;
+            frame[pair + 1] = frame[pair + 7] = 0xF0;
+            for (int j = 0; j < 4; j++)
+                frame[escapes++] = (byte)(15 + j);
+        }
+        frame.AsSpan(escapes, tail).Fill(2);
+
+        byte[] expected = new byte[size];
+        int cursor = 0;
+        for (int i = 0; i < commands; i++)
+        {
+            int index = commands - 1 - i;
+            int extra = index >= groups * 16 ? 2 : (index & 15) switch
+            {
+                0 => 15, 5 => 16, 9 => 17, 15 => 18, _ => 0
+            };
+            frame[21 + i] = (byte)i;
+            expected.AsSpan(cursor, 5 + extra).Fill((byte)i);
+            cursor += 5 + extra;
+        }
+        Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(expected), "Mixed command planes changed.");
+        ExpectInvalidFrame(frame[..(high + 4 + commands - 1)], "Truncated raw distance plane was accepted.");
+        frame[matches + 4] = 0xFF;
+        ExpectInvalidFrame(frame, "An escape beyond the packed length payload was accepted.");
     }
 
     /// <summary>Fills all 32 variable slots and exercises the extra delimiter after the last field.</summary>
