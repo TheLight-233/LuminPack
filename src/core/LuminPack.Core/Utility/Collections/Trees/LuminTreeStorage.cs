@@ -109,8 +109,7 @@ public static partial class LuminTreeStorage
             var nodes = SortedSetLayout<T>.Nodes;
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
-                WalkRedBlackValue(Field<object?>(set, SortedSetLayout<T>.Root), in nodes,
-                    ref MemoryMarshal.GetReference(destination), destination.Length, 0);
+                CopyRedBlackValues(Field<object?>(set, SortedSetLayout<T>.Root), in nodes, destination);
                 return;
             }
             int index = 0;
@@ -387,8 +386,7 @@ public static partial class LuminTreeStorage
             object set = Field<object>(dictionary, SortedDictionaryLayout<TKey, TValue>.Set);
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>())
             {
-                WalkRedBlackValue(Field<object?>(set, SortedSetLayout<KeyValuePair<TKey, TValue>>.Root), in nodes,
-                    ref MemoryMarshal.GetReference(destination), destination.Length, 0);
+                CopyRedBlackValues(Field<object?>(set, SortedSetLayout<KeyValuePair<TKey, TValue>>.Root), in nodes, destination);
                 return;
             }
             int index = 0;
@@ -1308,6 +1306,64 @@ public static partial class LuminTreeStorage
                 WalkRedBlack(child, in offsets, destination, ref index);
             destination[index++] = Field<T>(node, key);
             node = Field<object?>(node, right);
+        }
+    }
+
+    /// <summary>Chooses a checked traversal once per value tree.</summary>
+    /// <typeparam name="T">The element or pair with no managed references.</typeparam>
+    /// <param name="node">The root of the exact collection.</param>
+    /// <param name="offsets">The verified offsets of its closed node type.</param>
+    /// <param name="destination">The caller's bounded output.</param>
+    private static void CopyRedBlackValues<T>(object? node, in NodeOffsets offsets, Span<T> destination)
+    {
+        if (Unsafe.SizeOf<IntPtr>() == 8 && offsets.Left == CompactRedBlack.Left &&
+            offsets.Right == CompactRedBlack.Right && offsets.Key == CompactRedBlack.Key)
+            CompactRedBlack.Walk(node, destination);
+        else
+            WalkRedBlackValue(node, in offsets, ref MemoryMarshal.GetReference(destination), destination.Length, 0);
+    }
+
+    /// <summary>Walks a verified red-black layout with two references followed by the value.</summary>
+    private static class CompactRedBlack
+    {
+        internal const int Left = 0, Right = 8, Key = 16;
+
+        /// <summary>Visits the left child and its leaf children in this frame, then iterates to the right.</summary>
+        /// <typeparam name="T">The element storage.</typeparam>
+        /// <param name="node">The current node, or null.</param>
+        /// <param name="destination">The caller's bounded output.</param>
+        /// <returns>The unfilled tail of the destination.</returns>
+        [MethodImpl(LuminPackJit.Optimized)]
+        internal static Span<T> Walk<T>(object? node, Span<T> destination)
+        {
+            while (node is not null)
+            {
+                if (Field<object?>(node, Left) is { } child)
+                {
+                    if (Field<object?>(child, Left) is { } before)
+                        destination = CopyBranch(before, destination);
+                    destination[0] = Field<T>(child, Key);
+                    destination = destination.Slice(1);
+                    if (Field<object?>(child, Right) is { } after)
+                        destination = CopyBranch(after, destination);
+                }
+                destination[0] = Field<T>(node, Key);
+                destination = destination.Slice(1);
+                node = Field<object?>(node, Right);
+            }
+            return destination;
+
+            // Both links must be absent to copy a node alone. No balance assumption is needed.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            static Span<T> CopyBranch(object branch, Span<T> output)
+            {
+                if ((Field<object?>(branch, Left) is null) & (Field<object?>(branch, Right) is null))
+                {
+                    output[0] = Field<T>(branch, Key);
+                    return output.Slice(1);
+                }
+                return Walk(branch, output);
+            }
         }
     }
 

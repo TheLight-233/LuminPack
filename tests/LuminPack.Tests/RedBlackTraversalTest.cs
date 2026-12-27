@@ -19,6 +19,33 @@ public sealed class RedBlackTraversalTest
         }
     }
 
+    /// <summary>Checks irregular subtrees, descending order and every short destination after node rotations.</summary>
+    [Fact]
+    public void EditedTreesKeepTheExactCheckedPrefix()
+    {
+        var reverse = Comparer<long>.Create((left, right) => right.CompareTo(left));
+        var set = new SortedSet<long>(reverse);
+        var map = new SortedDictionary<long, int>(reverse);
+        for (int i = 0; i < 131; i++)
+        {
+            long key = (i * 37 % 131 - 65L) * 0x100000001L;
+            set.Add(key);
+            map.Add(key, i);
+        }
+        foreach (long key in set.Where((_, index) => index % 3 == 1).ToArray())
+        {
+            set.Remove(key);
+            map.Remove(key);
+        }
+        for (int i = 0; i < 19; i++)
+        {
+            set.Add(i + 1);
+            map.Add(i + 1, -i);
+        }
+        Check(set.ToArray(), (Span<long> output) => LuminTreeStorage.CopyTo(set, output), long.MaxValue);
+        Check(map.ToArray(), (Span<KeyValuePair<long, int>> output) => LuminTreeStorage.CopyTo(map, output), default);
+    }
+
     /// <summary>Keeps the original object references without calling the comparer during traversal.</summary>
     [Fact]
     public void ReferenceSetsKeepIdentityAndAvoidComparisonCallbacks()
