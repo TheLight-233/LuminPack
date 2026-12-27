@@ -27,6 +27,8 @@ public ref partial struct LuminPackJsonWriter
             for (int i = 0; i < items.Length; i++)
             {
                 string? item = items[i];
+                if (TryWriteUtf16Window<TOptions>(item, i != 0, property: false))
+                    continue;
                 if (i != 0)
                     WriteByteRaw<TOptions>(Comma);
                 IsFirstElement = true;

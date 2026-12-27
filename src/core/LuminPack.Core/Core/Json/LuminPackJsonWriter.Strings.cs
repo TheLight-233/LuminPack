@@ -256,6 +256,8 @@ namespace LuminPack.Core
         private void WritePropertyNameEncoded<TOptions, TCodeUnit>(string propertyName) where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
 #if NET8_0_OR_GREATER
+            if (Unsafe.SizeOf<TCodeUnit>() == 2 && TryWriteUtf16Window<TOptions>(propertyName, !IsFirstElement, property: true))
+                return;
             if (Unsafe.SizeOf<TCodeUnit>() == 1 && Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian &&
                 global::LuminPack.Internal.ShortAsciiTranscoder.IsSupported &&
                 (HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
@@ -349,6 +351,10 @@ namespace LuminPack.Core
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private void WriteEncoded<TOptions, TCodeUnit>(string? value) where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
+#if NET8_0_OR_GREATER
+            if (Unsafe.SizeOf<TCodeUnit>() == 2 && TryWriteUtf16Window<TOptions>(value, !IsFirstElement, property: false))
+                return;
+#endif
             WriteCommaIfNeeded<TOptions>();
             if (value == null)
             {
@@ -532,6 +538,10 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions
         {
 
+#if NET8_0_OR_GREATER
+            if (TryWriteUtf16Window<TOptions>(value, separate, property: false))
+                return;
+#endif
             if (default(TOptions).JsonByteCount(1) == 1 && value != null &&
                 (uint)(value.Length - 4) <= 28 && global::LuminPack.Internal.ShortAsciiTranscoder.IsSupported)
             {
