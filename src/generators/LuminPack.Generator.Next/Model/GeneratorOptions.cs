@@ -122,6 +122,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core reads a checked raw list in one operation.</summary>
     internal readonly bool RawListReader;
 
+    /// <summary>Whether the referenced Core reads a checked raw array in one operation.</summary>
+    internal readonly bool RawArrayReader;
+
     /// <summary>Whether the referenced Core can restrict culture names before resolving them.</summary>
     internal readonly bool CheckCultureInfo;
 
@@ -207,6 +210,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="denseDictionaryView">Whether Core exposes its 64-bit dense dictionary probe.</param>
     /// <param name="generatedJsonInt32Writer">Whether Core exposes checked windows for Int32 property groups.</param>
     /// <param name="stringWindow">The checked positional string window supported by the reader.</param>
+    /// <param name="rawArrayReader">Whether Core exposes the checked raw array reader with a length limit.</param>
     /// <param name="rawListReader">Whether Core exposes the checked raw list reader.</param>
     /// <param name="binaryStackGuard">Whether recursive roots can check their stack through the binary state.</param>
     /// <param name="referenceHeader">Whether the reader provides the checked tracked header.</param>
@@ -221,12 +225,13 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
         bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false,
         bool generatedJsonInt32Writer = false, bool nativeTimestamp = false, StringWindowSupport stringWindow = StringWindowSupport.None,
-        bool rawListReader = false, bool binaryStackGuard = false, bool referenceHeader = false)
+        bool rawListReader = false, bool binaryStackGuard = false, bool referenceHeader = false, bool rawArrayReader = false)
     {
         DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
         CompressedListReader = compressedListReader;
         RawListReader = rawListReader;
+        RawArrayReader = rawArrayReader;
         RequireCompleteBinaryInput = requireCompleteBinaryInput;
         SequenceStagingCapacity = sequenceStagingCapacity;
         CheckCultureInfo = checkCultureInfo;
@@ -280,6 +285,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         ReferenceHeader == other.ReferenceHeader &&
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&
         RequireCompleteBinaryInput == other.RequireCompleteBinaryInput && CompressedListReader == other.CompressedListReader &&
+        RawArrayReader == other.RawArrayReader &&
         RawListReader == other.RawListReader && SequenceStagingCapacity == other.SequenceStagingCapacity &&
         DenseDictionaryView == other.DenseDictionaryView &&
         HashSetRefill == other.HashSetRefill && LinkedListAppender == other.LinkedListAppender &&

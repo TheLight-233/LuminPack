@@ -8,6 +8,75 @@ using Xunit;
 /// <summary>Verifies the isolated proposal's scalar destination selection and input boundaries.</summary>
 public sealed class ScalarStorageReuseTest
 {
+#if NET8_0_OR_GREATER
+    /// <summary>Checks fresh, retained and replaced arrays at exact payload boundaries.</summary>
+    [Fact]
+    public void RawArraysCheckTheWholePayloadBeforeSelectingStorage()
+    {
+        foreach (int count in new[] { 0, 1, 2, 3, 4, 5, 8, 9, 16, 17, 129, 2048, 8192 })
+        {
+            var source = Enumerable.Range(0, count).Select(i => long.MinValue + i * 29L).ToArray();
+            var bytes = LuminPackSerializer.Serialize(source);
+            var pair = new byte[1 + bytes.Length * 2];
+            bytes.CopyTo(pair, 1);
+            bytes.CopyTo(pair, bytes.Length + 1);
+            ReadOnlySpan<byte> input = pair.AsSpan(1);
+            var reader = new LuminPack.Core.LuminPackReader(ref input);
+            long[]? target = null;
+            reader.ReadRawArray(ref target, count);
+            Assert.Equal(source, target);
+            Assert.Equal(bytes.Length, reader.Position);
+            var retained = target!;
+            Array.Clear(retained);
+            reader.ReadRawArray(ref target, count);
+            Assert.Same(retained, target);
+            Assert.Equal(source, target);
+            Assert.Equal(bytes.Length * 2, reader.Position);
+            if (count == 0)
+                Assert.Same(Array.Empty<long>(), target);
+
+            long[]? other = new long[count + 1];
+            var previous = other;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref other));
+            Assert.NotSame(previous, other);
+            Assert.Equal(source, other);
+
+            int first = count <= 17 ? 0 : bytes.Length - 1;
+            for (int length = first; length < bytes.Length; length++)
+            {
+                Reject(bytes.AsSpan(0, length), count, int.MaxValue, 0);
+                Reject(bytes.AsSpan(0, length), count + 1, 0, 0);
+            }
+            if (count != 0)
+                Reject(bytes, count, count - 1, sizeof(int));
+        }
+
+        foreach (int count in new[] { -2, int.MinValue, int.MaxValue, 1 << 30 })
+            Reject(BitConverter.GetBytes(count), 1, int.MaxValue, 0);
+
+        ReadOnlySpan<byte> marker = BitConverter.GetBytes(-1);
+        var nullReader = new LuminPack.Core.LuminPackReader(ref marker);
+        long[]? result = [11];
+        nullReader.ReadRawArray(ref result, 0);
+        Assert.Null(result);
+        Assert.Equal(sizeof(int), nullReader.Position);
+
+        static void Reject(ReadOnlySpan<byte> input, int length, int maximum, int position)
+        {
+            var reader = new LuminPack.Core.LuminPackReader(ref input);
+            long[]? target = Enumerable.Repeat(41L, length).ToArray();
+            var original = target;
+            Exception? failure = null;
+            try { reader.ReadRawArray(ref target, maximum); }
+            catch (Exception error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Equal(position, reader.Position);
+            Assert.Same(original, target);
+            Assert.All(original, item => Assert.Equal(41L, item));
+        }
+    }
+#endif
+
     /// <summary>Verifies null ref targets receive a checked fresh list and subsequent reads retain identity.</summary>
     [Fact]
     public void FreshListsRequireTheCompletePayload()

@@ -75,6 +75,31 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Reads one checked native record into a new or reusable array.</summary>
+        /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
+        /// <param name="value">The reusable array, a new array of the exact length or null for the null marker.</param>
+        /// <param name="maximum">The compiled collection limit, checked before selecting storage.</param>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void ReadRawArray<T>(scoped ref T[]? value, int maximum = int.MaxValue) where T : unmanaged
+        {
+            int count = global::LuminPack.Security.LuminPackInputPolicy.ReadLength(ref this, Unsafe.SizeOf<T>(), maximum);
+            if (count <= 0)
+            {
+                value = count < 0 ? null : Array.Empty<T>();
+                return;
+            }
+
+            // ReadLength checked the whole payload before allocation. Reused storage can overlap it.
+            int bytes = unchecked(count * Unsafe.SizeOf<T>());
+            var target = value;
+            if (target is null || target.Length != count)
+                value = target = AllocateUninitializedArray<T>(count);
+            ref byte destination = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(target));
+            CopyValidatedPayload(ref destination, ref Current, bytes, destinationIsNew: false);
+            AdvanceValidated(bytes);
+        }
+
         /// <summary>Reads one checked native record into a new or reusable list.</summary>
         /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
         /// <param name="value">The reusable list, a new exact-capacity list or null for the null marker.</param>

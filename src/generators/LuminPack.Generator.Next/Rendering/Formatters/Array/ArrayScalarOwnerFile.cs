@@ -189,25 +189,31 @@ internal static class ArrayScalarOwnerFile
                     w.Line(inline);
                     w.Line("internal static void RootRead(scoped ref " + reader + " reader, scoped ref " + collection + " value)");
                     w.Open();
-                    w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
-                    w.Line("if (length < 0)");
-                    w.Open();
-                    w.Line("value = null;");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("if (length == 0)");
-                    w.Open();
-                    w.Line("value = global::System.Array.Empty<" + scalar + ">();");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("if (value is null || value.Length != length)");
-                    w.Line("    value = " + w.A("LuminPackMarshal") + ".AllocateUninitializedArray<" + scalar + ">(length);");
-                    // ReadLength already checked the full byte width. A byte view preserves nullable storage as well.
-                    w.Line("ref var first = ref " + w.A("LuminPackMarshal") + ".GetNotNullArrayReference(value);");
-                    w.Line("reader.Read(" + w.A("LuminPackMarshal") + ".CreateSpan(ref " + memory + ".As<" + scalar +
-                        ", byte>(ref first), unchecked(length * " + memory + ".SizeOf<" + scalar + ">())));");
+                    if (!nullable && scalar != "bool" &&
+                        set.Options is { RawArrayReader: true, Net8: true, PointerCursor: false, SpanCursor: false })
+                        w.Line("reader.ReadRawArray<" + scalar + ">(ref value);");
+                    else
+                    {
+                        w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
+                        w.Line("if (length < 0)");
+                        w.Open();
+                        w.Line("value = null;");
+                        w.Line("return;");
+                        w.Close();
+                        w.Blank();
+                        w.Line("if (length == 0)");
+                        w.Open();
+                        w.Line("value = global::System.Array.Empty<" + scalar + ">();");
+                        w.Line("return;");
+                        w.Close();
+                        w.Blank();
+                        w.Line("if (value is null || value.Length != length)");
+                        w.Line("    value = " + w.A("LuminPackMarshal") + ".AllocateUninitializedArray<" + scalar + ">(length);");
+                        // ReadLength already checked the full byte width. A byte view preserves nullable storage as well.
+                        w.Line("ref var first = ref " + w.A("LuminPackMarshal") + ".GetNotNullArrayReference(value);");
+                        w.Line("reader.Read(" + w.A("LuminPackMarshal") + ".CreateSpan(ref " + memory + ".As<" + scalar +
+                            ", byte>(ref first), unchecked(length * " + memory + ".SizeOf<" + scalar + ">())));");
+                    }
                     w.Close();
                     w.Blank();
                     w.Line(preserve);

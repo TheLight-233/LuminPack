@@ -207,6 +207,8 @@ internal static class InputReadRenderer
         @"global::LuminPack\.Binary_\w+_String\.Read<([^>]+)>\(ref (reader|operationState|state|reuseReader|loopReader), (ref [^;]+)\);", RegexOptions.CultureInvariant);
     private static readonly Regex BooleanCollections = new(
         @"LuminPackInputPolicy\.ReadBooleans\(ref (?:reader|operationState|state|reuseReader|loopReader), ref [^;]+\);", RegexOptions.CultureInvariant);
+    private static readonly Regex RawArrayReads = new(
+        @"(?:reader|operationState|state|reuseReader|loopReader)\.ReadRawArray<[^;]+?>\(ref [^;]+\);", RegexOptions.CultureInvariant);
     /// <summary>Recognizes framework reads whose bounded or checked kernel needs no copied owner body.</summary>
     /// <param name="type">The normalized framework type key.</param>
     /// <param name="limits">The assembly's frozen limits.</param>
@@ -246,6 +248,10 @@ internal static class InputReadRenderer
         {
             if (line.IndexOf(".ReadBooleans(", StringComparison.Ordinal) >= 0)
                 line = BooleanCollections.Replace(line, match => match.Value.Substring(0, match.Length - 2) + ", " + Literal(limits.Collection) + ");");
+            // The array reader validates the payload, consumes the count and then enforces the
+            // collection limit. Keep this ordering even when the destination already fits.
+            if (line.IndexOf(".ReadRawArray<", StringComparison.Ordinal) >= 0)
+                line = RawArrayReads.Replace(line, match => match.Value.Substring(0, match.Length - 2) + ", " + Literal(limits.Collection) + ");");
             // A matching rectangular destination proves the encoded count. For an oversized destination, the ordinary
             // checked header rejects the incoming count before copying or allocating any storage.
             if (line.IndexOf("if (reader.CanReadRectangularRecord(", StringComparison.Ordinal) >= 0)

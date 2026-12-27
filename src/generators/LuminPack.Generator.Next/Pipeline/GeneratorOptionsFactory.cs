@@ -114,6 +114,7 @@ internal static class GeneratorOptionsFactory
             framedGroupings: AssemblySwitch(compilation, "FramedGroupings"), checkCultureInfo: HasCheckedCultureResolver(compilation),
             requireCompleteBinaryInput: AssemblySwitch(compilation, "RequireCompleteBinaryInput"),
             compressedListReader: HasListReader(compilation, "ReadCompressedList", unmanaged: false),
+            rawArrayReader: net8 && !unity && HasRawArrayReader(compilation),
             rawListReader: net8 && !unity && HasListReader(compilation, "ReadRawList", unmanaged: true),
             readOnlyReferenceBridgeSymbols: language == 1100 && HasReadOnlyReferenceBridge(compilation)
                 ? symbols.OrderBy(symbol => symbol, StringComparer.Ordinal).ToArray() : null,
@@ -191,6 +192,19 @@ internal static class GeneratorOptionsFactory
             method.Parameters[0].RefKind == RefKind.Ref &&
             SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, list.Construct(method.TypeParameters[0])));
     }
+
+    /// <summary>Checks for the checked native array reader and its optional collection limit.</summary>
+    /// <param name="compilation">The compilation binding the referenced Core.</param>
+    /// <returns>Whether both the default and bounded array calls can bind.</returns>
+    private static bool HasRawArrayReader(Compilation compilation) =>
+        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("ReadRawArray")
+            .OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, ReturnsVoid: true } &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.Parameters.Length == 2 &&
+                method.Parameters[0].RefKind == RefKind.Ref && method.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true } array &&
+                SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[0]) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32, IsOptional: true,
+                    HasExplicitDefaultValue: true, ExplicitDefaultValue: int.MaxValue }) == true;
 
     /// <summary>Checks that the selected Core exposes the checked culture resolver.</summary>
     /// <param name="compilation">The compilation binding the referenced Core.</param>

@@ -104,6 +104,14 @@ internal static partial class SerializerIssueRegression
             using LuminPack.Attribute;
             using LuminPack.Option;
             [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            [LuminPackable]
+            public class Readings
+            {
+                public long[] Samples;
+                public bool[] Flags;
+                public int?[] Optional;
+            }
+
             public static class Entry
             {
                 public static void Check()
@@ -126,6 +134,14 @@ internal static partial class SerializerIssueRegression
                         LuminPackSerializer.Deserialize(wide, ref view) != wide.Length || view is not List<long> direct ||
                         direct.Capacity != values.Length || !direct.SequenceEqual(values))
                         throw new Exception("Raw list storage changed.");
+                    var source = new Readings { Samples = values, Flags = new[] { true, false }, Optional = new int?[] { 1, null } };
+                    var target = new Readings { Samples = new long[values.Length] };
+                    var retained = target.Samples;
+                    byte[] record = LuminPackSerializer.Serialize(source);
+                    if (LuminPackSerializer.Deserialize(record, ref target) != record.Length ||
+                        !ReferenceEquals(retained, target.Samples) || !target.Samples.SequenceEqual(values) ||
+                        !target.Flags.SequenceEqual(source.Flags) || !target.Optional.SequenceEqual(source.Optional))
+                        throw new Exception("Raw array storage changed.");
                     List<bool> flags = null;
                     var bits = new List<bool> { true, false };
                     LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(bits), ref flags);
@@ -135,7 +151,8 @@ internal static partial class SerializerIssueRegression
             """;
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackReader.ReadRawList"));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path,
+            "LuminPackReader.ReadRawList", "LuminPackReader.ReadRawArray"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         foreach (bool available in new[] { true, false })
         {
@@ -143,6 +160,10 @@ internal static partial class SerializerIssueRegression
             Execute(input, source.Replace("MODE", mode, StringComparison.Ordinal), "RawList" + mode + available, result =>
             {
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains(".ReadRawArray<long>(", StringComparison.Ordinal) != available ||
+                    generated.Contains(".ReadRawArray<bool>(", StringComparison.Ordinal) ||
+                    generated.Contains(".ReadRawArray<int?>(", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect raw array reader availability for " + mode);
                 if (generated.Contains(".ReadRawList<int>(", StringComparison.Ordinal) != available ||
                     generated.Contains(".ReadRawList<long>(", StringComparison.Ordinal) != available ||
                     generated.Contains(".ReadRawList<short>(", StringComparison.Ordinal) != available ||
