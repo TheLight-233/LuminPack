@@ -1176,10 +1176,15 @@ internal static class DictionaryOwnerFile
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, properties: properties,
                         stringKeyProperty: contractModel?.Supports("JsonStringKeyProperty") == true);
-                    w.Line("foreach (var item in value)");
-                    w.Open();
-                    pairWriter.Write("item.Key", "item.Value");
-                    w.Close();
+                    if (properties && key == "string" && contractModel?.Supports("JsonDictionaryEntries") == true)
+                        pairWriter.WriteDictionary("value", dictionary, known: false);
+                    else
+                    {
+                        w.Line("foreach (var item in value)");
+                        w.Open();
+                        pairWriter.Write("item.Key", "item.Value");
+                        w.Close();
+                    }
                     w.Blank();
                     w.Line(properties ? "writer.WriteObjectEnd<TLuminProfile>();" : "writer.WriteArrayEnd<TLuminProfile>();");
                     w.Close();

@@ -471,6 +471,27 @@ internal static class FormatterConcurrentTraits
                     ReturnType.SpecialType: SpecialType.System_Boolean });
     }
 
+    /// <summary>Checks the closed dictionary entry array and the operands captured by JSON property writers.</summary>
+    /// <param name="compilation">The runtime metadata available to the consumer.</param>
+    /// <returns>Whether the dense view, active links, version and both entry fields are available.</returns>
+    internal static bool HasJsonDictionaryEntries(Compilation compilation)
+    {
+        var dictionary = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2");
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var view = owner?.GetTypeMembers("DictionaryView", 2).SingleOrDefault();
+        var entry = view?.GetTypeMembers("Entry", 0).SingleOrDefault();
+        return dictionary != null && view != null && entry != null && HasActiveDictionaryEntries(compilation) &&
+            HasDictionaryView(compilation, dictionary, "TryGetDenseDictionaryView") &&
+            view.GetMembers("_entries").OfType<IPropertySymbol>().Any(property =>
+                property is { IsStatic: false, IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
+                    Type: IArrayTypeSymbol { IsSZArray: true } array } && SymbolEqualityComparer.Default.Equals(array.ElementType, entry)) &&
+            Operand("Key", view.TypeParameters[0]) && Operand("Value", view.TypeParameters[1]);
+
+        bool Operand(string name, ITypeSymbol type) => entry!.GetMembers(name).OfType<IFieldSymbol>().Any(field =>
+            field is { IsStatic: false, DeclaredAccessibility: Accessibility.Public } &&
+            SymbolEqualityComparer.Default.Equals(field.Type, type));
+    }
+
     /// <summary>Checks reservation operations shared by the fixed pair writers.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <returns>Whether a generated pair can validate and advance once.</returns>

@@ -56,6 +56,66 @@ internal sealed class DictionaryJsonPairWriter
     /// <returns>Whether the input satisfies the uses scalar separator check.</returns>
     private static bool UsesScalarSeparator(string type) => type is "string" or "int" or "uint" or "long" or "ulong";
 
+    /// <summary>Walks verified dictionary entries with the original public loop as a cold fallback.</summary>
+    /// <param name="source">The local dictionary reference.</param>
+    /// <param name="concrete">The closed dictionary type.</param>
+    /// <param name="known">Whether the enclosing dispatch has already proved the exact dictionary type.</param>
+    internal void WriteDictionary(string source, string concrete, bool known)
+    {
+        var w = _writer;
+        const string marshal = "global::LuminPack.Code.LuminPackMarshal.";
+        w.Line("if (" + (known ? "" : source + ".GetType() == typeof(" + concrete + ") && ") + marshal + "CanScanSparseDictionary() &&");
+        w.Line("    " + marshal + "TryGetDenseDictionaryView(" + source + ", out var view) &&");
+        w.Line("    view._entries is { } slots && (uint)view._count <= (uint)slots.Length)");
+        w.Open();
+        w.Line("int used = view._count;");
+        w.Line("int version = view._version;");
+        w.Line("var original = " + source + ".GetEnumerator();");
+        w.Line("int index = 0;");
+        w.Line("while (index < used)");
+        w.Open();
+        w.Line("ref var slot = ref slots[index++];");
+        w.Line("if (slot.Next < -1)");
+        w.Open();
+        // A lone deletion should not pay for checking another four links.
+        w.Line("if (index < used && slots[index].Next < -1)");
+        w.Open();
+        w.Line("index++;");
+        w.Line("if (index < used && slots[index].Next < -1)");
+        w.Open();
+        w.Line("index++;");
+        w.Line("while (index <= used - 4 && (slots[index].Next < -1 & slots[index + 1].Next < -1 &");
+        w.Line("    slots[index + 2].Next < -1 & slots[index + 3].Next < -1))");
+        w.Indented(() => w.Line("index += 4;"));
+        w.Close();
+        w.Close();
+        w.Line("continue;");
+        w.Close();
+        // Capture both values before a name write can call back into the collection.
+        w.Line("var capturedKey = slot.Key;");
+        w.Line("var capturedValue = slot.Value;");
+        Write("capturedKey", "capturedValue");
+        // An insertion invalidates the next MoveNext, even after the last pair. Clear and Remove can
+        // leave the version alone, so observe the live end and inspect future links only after the call.
+        w.Line("if (view._version != version)");
+        w.Indented(() => w.Line("original.MoveNext();"));
+        w.Line("if (index >= view._count)");
+        w.Indented(() => w.Line("break;"));
+        w.Close();
+        w.Close();
+        w.Line("else");
+        w.Indented(() => w.Line("WritePublic(ref writer, " + source + ");"));
+        w.Blank();
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static void WritePublic(scoped ref global::LuminPack.Core.LuminPackJsonWriter writer, " + concrete + " map)");
+        w.Open();
+        w.Line("foreach (var item in map)");
+        w.Open();
+        Write("item.Key", "item.Value");
+        w.Close();
+        w.Close();
+    }
+
     /// <summary>Writes a pair already captured by the original enumeration step.</summary>
     /// <param name="key">The key expression, evaluated as the original formatter takes it.</param>
     /// <param name="value">The value expression, evaluated as the original formatter takes it.</param>

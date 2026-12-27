@@ -30,6 +30,8 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
         var noSeededName = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadJsonDictionaryKey")));
+        var noJsonEntries = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "CanScanSparseDictionary")));
         var noPropertyWrite = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.TryWriteStringKeyProperty")));
         var noTextPair = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -56,7 +58,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noPropertyWrite, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noJsonEntries, noPropertyWrite, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -67,7 +69,8 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool expected = input != previous;
-            if (generated.Contains(".TryAllocateStringMapRecord(value)", StringComparison.Ordinal) != (input != noMapRecord) ||
+            if (generated.Contains("var capturedKey = slot.Key;", StringComparison.Ordinal) != (input != noJsonEntries) ||
+                generated.Contains(".TryAllocateStringMapRecord(value)", StringComparison.Ordinal) != (input != noMapRecord) ||
                 generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
                 generated.Contains(".TryReadFreshJsonPayloadMap<global::PlainEntry, JsonMapValueReader, TLuminProfile>", StringComparison.Ordinal) != (input != noJsonPayload) ||
                 generated.Contains(".TryReadPreparedJsonPayloadMap<", StringComparison.Ordinal) != (input != noFrozenJsonPayload) ||

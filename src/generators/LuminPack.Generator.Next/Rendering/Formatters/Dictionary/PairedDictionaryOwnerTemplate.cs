@@ -1147,8 +1147,10 @@ internal static class PairedDictionaryOwnerTemplate
                     // An arbitrary interface implementation or wrapper can enumerate a null key, which requires pair framing.
                     if (properties && key == "string" && fact.Family.ForwardsToDictionary)
                     {
+                        if (readOnlyWrapper)
+                            w.Line("var backing = global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(value);");
                         string known = readOnlyWrapper
-                            ? "global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(value) is not null"
+                            ? "backing is not null"
                             : "value.GetType() == typeof(global::System.Collections.Generic.Dictionary<string, " + value + ">)";
                         if (!readOnlyWrapper && set.FindFormatter(dictionary) is { } map)
                         {
@@ -1250,12 +1252,30 @@ internal static class PairedDictionaryOwnerTemplate
                     else if (fact.Family.ForwardsToDictionary)
                     {
                         string concrete = "global::System.Collections.Generic.Dictionary<" + key + ", " + value + ">";
-                        w.Line("if (value.GetType() == typeof(" + concrete + "))");
-                        w.Indented(() => w.Line("WriteKnown(ref writer, " + memory + ".As<" + concrete + ">(value));"));
-                        w.Line("else");
-                        w.Indented(() => w.Line("WriteInterface(ref writer, value);"));
-                        EmitLocalLoop("WriteKnown", concrete);
-                        EmitLocalLoop("WriteInterface", dictionary);
+                        if (properties && key == "string" && readOnlyWrapper)
+                        {
+                            w.Line("WriteKnown(ref writer, backing);");
+                            EmitLocalLoop("WriteKnown", concrete);
+                        }
+                        else
+                        {
+                            w.Line("if (value.GetType() == typeof(" + concrete + "))");
+                            w.Indented(() => w.Line("WriteKnown(ref writer, " + memory + ".As<" + concrete + ">(value));"));
+                            if (properties && key == "string" && context.Supports("ReadOnlyTypedDictionaryStorage"))
+                            {
+                                w.Line("else if (value is global::System.Collections.ObjectModel.ReadOnlyDictionary<string, " + value + "> readOnly &&");
+                                w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(readOnly) is { } backing)");
+                                w.Indented(() => w.Line("WriteKnown(ref writer, backing);"));
+                            }
+                            w.Line("else");
+                            w.Indented(() => w.Line("WriteInterface(ref writer, value);"));
+                            EmitLocalLoop("WriteKnown", concrete);
+                            EmitLocalLoop("WriteInterface", dictionary);
+                        }
+                    }
+                    else if (properties && key == "string" && context.Supports("JsonDictionaryEntries"))
+                    {
+                        pairWriter.WriteDictionary("value", dictionary, known: false);
                     }
                     else
                     {
@@ -1293,7 +1313,10 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line(w.MethodImpl("NoInlining"));
                         w.Line("static void " + method + "(scoped ref " + jsonWriter + " writer, " + input + " items)");
                         w.Open();
-                        EmitLoop(source);
+                        if (method == "WriteKnown" && properties && key == "string" && context.Supports("JsonDictionaryEntries"))
+                            pairWriter.WriteDictionary("items", input, known: true);
+                        else
+                            EmitLoop(source);
                         w.Close();
                     }
 

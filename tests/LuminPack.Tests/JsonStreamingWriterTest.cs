@@ -864,6 +864,74 @@ public class JsonStreamingWriterTest
         }
     }
 
+    /// <summary>Checks that sparse maps consult live links after a callback and retain the pair already being written.</summary>
+    /// <param name="clear">Whether to clear the complete map instead of removing the next entry.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SparseDictionaryChangesAffectOnlyUpcomingEntries(bool clear)
+    {
+        foreach (int holes in new[] { 0, 1, 2, 3, 4, 6, 7, 8, 15, 31 })
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["first"] = "saved" };
+            for (int i = 0; i < holes; i++)
+                map.Add("hole-" + i, "unused");
+            map.Add("gone", "removed");
+            map.Add("last", "old");
+            for (int i = 0; i < holes; i++)
+                map.Remove("hole-" + i);
+            IReadOnlyDictionary<string, string> wrapper = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(map);
+            var output = new ChunkWriter();
+            var writer = new LuminPackJsonWriter(output, default!, 3);
+            output.OnGetMemory = () =>
+            {
+                output.OnGetMemory = null;
+                if (clear)
+                    map.Clear();
+                else
+                {
+                    map["FIRST"] = "new";
+                    map.Remove("gone");
+                    map["last"] = "changed";
+                }
+            };
+            LuminPackSerializer.SerializeJson<IReadOnlyDictionary<string, string>, TestUtf8Length>(ref writer, in wrapper);
+            writer.FlushToBufferWriter();
+            Assert.Null(output.OnGetMemory);
+            Assert.Equal(clear ? "{\"first\":\"saved\"}" : "{\"first\":\"saved\",\"last\":\"changed\"}",
+                Encoding.UTF8.GetString(output.ToArray()));
+        }
+    }
+
+    /// <summary>Adding a key during the final property still runs the framework version check.</summary>
+    [Fact]
+    public void SparseDictionaryInsertionInvalidatesEvenTheFinalMove()
+    {
+        var map = new Dictionary<string, int> { ["removed"] = -1, ["current"] = 5 };
+        map.Remove("removed");
+        var baseline = map.GetEnumerator();
+        var output = new ChunkWriter();
+        var writer = new LuminPackJsonWriter(output, default!, 6);
+        output.OnGetMemory = () =>
+        {
+            output.OnGetMemory = null;
+            map.Add("new", 8);
+        };
+        InvalidOperationException? failure = null;
+        try
+        {
+            LuminPackSerializer.SerializeJson<Dictionary<string, int>, TestUtf16Length>(ref writer, in map);
+        }
+        catch (InvalidOperationException error)
+        {
+            failure = error;
+        }
+        Assert.Null(output.OnGetMemory);
+        Assert.NotNull(failure);
+        var expected = Assert.Throws<InvalidOperationException>(() => baseline.MoveNext());
+        Assert.Equal(expected.Message, failure!.Message);
+    }
+
     /// <summary>Compares same-bucket edits and growth during the first property with the public iterator.</summary>
     /// <param name="grow">Whether to force a table replacement after removing the next node.</param>
     [Theory]
