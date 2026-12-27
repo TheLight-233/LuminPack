@@ -391,7 +391,11 @@ public sealed class ScalarStorageReuseTest
             .Concat(Enumerable.Range(4095, 130)).Concat(new[] { 8192, 16383, 16384, 16385 });
         foreach (int length in lengths)
         {
-            foreach (int displacement in new[] { -33, -16, -7, -1, 0, 1, 15, 16, 31, length, length + 1 })
+            // Try every partial overlap and both disjoint boundaries for the shortest copies.
+            IEnumerable<int> shifts = length <= 16
+                ? Enumerable.Range(-length - 1, length * 2 + 3)
+                : new[] { -33, -16, -7, -1, 0, 1, 15, 16, 31, length, length + 1 };
+            foreach (int displacement in shifts)
             {
                 const int source = 39;
                 int destination = source + displacement;

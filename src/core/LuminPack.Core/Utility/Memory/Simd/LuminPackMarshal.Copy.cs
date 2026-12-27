@@ -71,6 +71,13 @@ public static partial class LuminPackMarshal
             tail.StoreUnsafe(ref destination, count - 16);
             return;
         }
+
+        // A pair of words covers the shorter range without depending on a displacement check.
+        if (AdvSimd.Arm64.IsSupported && unchecked(count - 8u) < 8u)
+        {
+            CopyWordPair(ref destination, ref source, count);
+            return;
+        }
 #endif
         if (!destinationIsNew)
         {
@@ -597,6 +604,20 @@ public static partial class LuminPackMarshal
             Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Add(ref source, (nint)(count - 16))));
     }
 
+    /// <summary>Copies 8 to 16 bytes on a 64-bit target. Both words are read before either store.</summary>
+    /// <param name="destination">The start of the writable range.</param>
+    /// <param name="source">The start of the readable range, possibly overlapping the destination.</param>
+    /// <param name="count">The exact number of bytes in each range.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyWordPair(ref byte destination, ref byte source, uint count)
+    {
+        nuint last = count - sizeof(ulong);
+        ulong head = Unsafe.ReadUnaligned<ulong>(ref source);
+        ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, last));
+        Unsafe.WriteUnaligned(ref destination, head);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, last), tail);
+    }
+
     /// <summary>Copies at most sixteen bytes with scalar head and tail accesses inside the ranges.</summary>
     /// <param name="destination">The valid writable range on a 64-bit target.</param>
     /// <param name="source">The valid readable non-overlapping range.</param>
@@ -606,10 +627,7 @@ public static partial class LuminPackMarshal
     {
         if (count >= 8)
         {
-            ulong head = Unsafe.ReadUnaligned<ulong>(ref source);
-            ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nuint)(count - 8)));
-            Unsafe.WriteUnaligned(ref destination, head);
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nuint)(count - 8)), tail);
+            CopyWordPair(ref destination, ref source, count);
         }
         else if (count >= 4)
         {
