@@ -17,7 +17,7 @@ public sealed class StackRefillReuseTest
     {
         foreach (int count in new[] { 0, 1, 15, 16, 17, 31, 32, 33, 65, 4097 })
         {
-            var input = new Stack<string>(Enumerable.Range(0, count).Select(i => i % 7 == 0 ? null! : $"entry-{i}-\n\"中"));
+            var input = new Stack<string>(Enumerable.Range(0, count).Select(i => i % 7 == 0 ? null! : $"entry-{i}-\n\"\u4E2D"));
             var text = LuminPackSerializer.SerializeJson(input);
             var target = new Stack<string>(["retained"]);
             var prior = target;

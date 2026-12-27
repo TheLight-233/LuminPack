@@ -51,9 +51,9 @@ public sealed class ConcurrentRawPairWindowTest
         foreach (int size in new[] { 0, 1, 7, 8, 16, 17, 31, 64, 65, 4096, 32768 })
         {
             map.TryAdd(new string('é', size), long.MinValue + size);
-            map.TryAdd(new string('雪', size), long.MaxValue - size);
+            map.TryAdd(new string('\u96EA', size), long.MaxValue - size);
         }
-        map.TryRemove(new string('雪', 16), out _);
+        map.TryRemove(new string('\u96EA', 16), out _);
         using var storage = new LuminBufferWriter(true);
         var writer = new LuminPackWriter(storage);
         int header = writer.BeginCollection();

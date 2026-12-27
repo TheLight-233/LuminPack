@@ -219,7 +219,7 @@ internal static partial class SerializerCompiledOptionRegression
                     foreach (var row in new[]
                     {
                         new SlotRow { Text = "longer", Items = new List<int> { 1, 2 } },
-                        new SlotRow { Text = "名12345", Items = new List<int> { 1, 2 } },
+                        new SlotRow { Text = "\u540D12345", Items = new List<int> { 1, 2 } },
                         new SlotRow { Text = "abcde", Items = new List<int> { 1, 2, 3 } },
                         new SlotRow { Text = "abcde", Items = new List<int> { 1, 2 } }
                     })
@@ -252,7 +252,7 @@ internal static partial class SerializerCompiledOptionRegression
                     var original = ImmutableArray.CreateRange(Enumerable.Repeat("same", 12));
                     var names = new BoundedNames { Names = original };
                     var changed = original.SetItem(0, "next");
-                    foreach (string extra in new[] { "abcde", "漢字abc", new string('x', 24) })
+                    foreach (string extra in new[] { "abcde", "\u6F22\u5B57abc", new string('x', 24) })
                     {
                         var input = new BoundedNames { Names = changed.SetItem(9, extra) };
                         byte[] data = LuminPackSerializer.Serialize(input);

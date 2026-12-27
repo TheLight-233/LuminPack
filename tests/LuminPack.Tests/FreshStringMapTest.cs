@@ -51,7 +51,7 @@ public sealed class FreshStringMapTest
     [Fact]
     public void CompleteKeysAndAllValuesAreDecodedAcrossTypes()
     {
-        string[] keys = ["", "a", "ë\0", "abc", "key-7", "日本語", "b🧭z", "📦", new('z', 64)];
+        string[] keys = ["", "a", "\u00EB\0", "abc", "key-7", "\u65E5\u672C\u8A9E", "b\U0001F9EDz", "\U0001F4E6", new('z', 64)];
         for (int round = 0; round < 7; ++round)
         {
             var source = keys.ToDictionary(k => k, k => (long)round << 48 | (uint)k.Length);

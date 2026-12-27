@@ -42,13 +42,14 @@ public static partial class LuminPackMarshal
                 RememberStringSetIndex(view, count);
             return true;
         }
-        catch
+        catch (Exception error)
         {
             // Before publication Count is zero, so Clear alone cannot release partially read strings.
             Array.Clear(view._buckets);
             Array.Clear(view._entries, 0, count);
             view._count = 0;
-            throw;
+            LuminPackExceptionHelper.Rethrow(error);
+            return false;
         }
     }
 

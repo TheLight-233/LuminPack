@@ -144,10 +144,10 @@ internal static class StackPayloadOwnerFile
         w.Line("slots[index] = item;");
         w.Close();
         w.Close();
-        w.Line("catch");
+        w.Line("catch (global::System.Exception error)");
         w.Open();
         w.Line("slots.Clear();");
-        w.Line("throw;");
+        w.Line("global::LuminPack.Code.LuminPackExceptionHelper.Rethrow(error);");
         w.Close();
         w.Line("global::LuminPack.Code.LuminPackCollectionAccess.CompleteStackRefill(stack, count);");
         w.Line("return true;");

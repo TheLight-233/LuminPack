@@ -110,14 +110,14 @@ public sealed class WrapperStringRefillTest
                     0 => null,
                     1 => "",
                     2 => "é",
-                    3 => "界",
+                    3 => "\u754C",
                     _ => "key-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 });
             Check(set, count <= 64);
             if (count > 0)
             {
                 set.Remove(null);
-                set.Add(new string('界', 70_000));
+                set.Add(new string('\u754C', 70_000));
                 Check(set, count <= 64);
             }
         }
@@ -271,7 +271,7 @@ public sealed class WrapperStringRefillTest
         Assert.Equal("old", builder[2]);
         incoming.Add(null!);
         incoming.Add("");
-        incoming.Add(new string('雪', width));
+        incoming.Add(new string('\u96EA', width));
         wire = LuminPackSerializer.Serialize(incoming);
         Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref builder));
         Assert.Same(prior, builder);
@@ -300,7 +300,7 @@ public sealed class WrapperStringRefillTest
     public void BinaryArrayWrapperKeepsCheckedSlots(int width)
     {
         string kept = new('a', width);
-        string[] items = [new('a', width), new('b', width), new('c', width), new('d', width), null!, "", new('雪', width)];
+        string[] items = [new('a', width), new('b', width), new('c', width), new('d', width), null!, "", new('\u96EA', width)];
         string[] storage = [kept, "old", "old", "old", "old", "old", "last"];
         var prior = new ReadOnlyCollection<string>(storage);
         var value = prior;
@@ -334,7 +334,7 @@ public sealed class WrapperStringRefillTest
         var source = new ObservableCollection<string> { first, second, "old", "old tail" };
         var original = new ReadOnlyObservableCollection<string>(source);
         var result = original;
-        string[] items = [match ? new('p', 9) : "changed", new('q', 11), null!, new('雪', 7)];
+        string[] items = [match ? new('p', 9) : "changed", new('q', 11), null!, new('\u96EA', 7)];
         var wire = LuminPackSerializer.Serialize(new ReadOnlyObservableCollection<string>(new(items)));
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref result));
         Assert.Same(original, result);

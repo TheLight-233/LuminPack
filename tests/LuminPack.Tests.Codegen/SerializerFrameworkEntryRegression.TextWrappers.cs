@@ -191,7 +191,7 @@ internal static partial class SerializerFrameworkEntryRegression
             {
                 public static void Check()
                 {
-                    string[] items = ["record", "é", "", null, new string('雪', 23), "tail"];
+                    string[] items = ["record", "\u00E9", "", null, new string('\u96EA', 23), "tail"];
                     var readOnly = new ReadOnlyCollection<string>(new string[items.Length]);
                     var observed = new ReadOnlyObservableCollection<string>(new ObservableCollection<string>(items));
                     var previous = observed;

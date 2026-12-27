@@ -17,7 +17,7 @@ public sealed class FreshPayloadMapTest
     [Fact]
     public void EqualKeysNeverShareObjectsOrBuckets()
     {
-        string[] keys = ["", "longé", "雪", "🌠", "ø\0", "abcdef", new('z', 64), "k7", "k8", "k9"];
+        string[] keys = ["", "long\u00E9", "\u96EA", "\U0001F320", "\u00F8\0", "abcdef", new('z', 64), "k7", "k8", "k9"];
         var numbers = keys.ToDictionary(k => k, k => k.Length);
         byte[] scalar = LuminPackSerializer.Serialize(numbers);
         for (int i = 0; i < 5; ++i)

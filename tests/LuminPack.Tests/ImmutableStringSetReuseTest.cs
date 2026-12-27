@@ -57,6 +57,7 @@ public sealed class ImmutableStringSetReuseTest
     }
 
     /// <summary>Checks the two seed policies across subtree boundaries, including a pooled staging buffer.</summary>
+    /// <param name="count">The number of elements in the input collection.</param>
     [Theory]
     [InlineData(3)]
     [InlineData(16)]

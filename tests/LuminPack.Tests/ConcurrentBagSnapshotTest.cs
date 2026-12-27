@@ -79,6 +79,7 @@ public sealed class ConcurrentBagSnapshotTest
     }
 
     /// <summary>Exercises the registered local queue, stealing, a new owner and a second empty transition.</summary>
+    /// <param name="count">The number of elements in the input collection.</param>
     [Theory]
     [InlineData(1)]
     [InlineData(7)]
@@ -254,9 +255,9 @@ public sealed class ConcurrentBagSnapshotTest
         {
             var bag = new ConcurrentBag<string?>();
             for (int i = 0; i < count; i++)
-                bag.Add((i % 5) switch { 0 => null, 1 => "", 2 => "é", 3 => "界", _ => i.ToString() });
+                bag.Add((i % 5) switch { 0 => null, 1 => "", 2 => "\u00E9", 3 => "\u754C", _ => i.ToString() });
             CheckStringSnapshot(bag);
-            bag.Add(new string('界', 1030));
+            bag.Add(new string('\u754C', 1030));
             CheckStringSnapshot(bag);
             Assert.True(bag.TryTake(out _));
         }

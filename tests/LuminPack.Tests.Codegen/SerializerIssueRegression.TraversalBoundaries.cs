@@ -316,7 +316,7 @@ internal static partial class SerializerIssueRegression
                 {
                     var source = new ConcurrentDictionary<string, int>();
                     for (int i = 0; i < 128; i++)
-                        source[new string((i & 1) == 0 ? 'é' : '雪', i * 17)] = ~i;
+                        source[new string((i & 1) == 0 ? '\u00E9' : '\u96EA', i * 17)] = ~i;
                     using var expected = new LuminBufferWriter(true);
                     var writer = new LuminPackWriter(expected);
                     int header = writer.BeginCollection();
