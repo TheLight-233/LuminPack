@@ -33,6 +33,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="sharedKey">Whether the property loop can read checked string keys with a seed.</param>
     /// <param name="compactIntegers">Whether a literal integer name can select the value directly.</param>
     /// <param name="integerNames">Whether the selected property can use the integer name reader.</param>
+    /// <param name="populateIntegers">Whether an empty dictionary can link typed integer pairs after clearing.</param>
     /// <param name="stableIntegers">Whether the dense integer keys can be retained after complete staging.</param>
     /// <param name="stableKeys">Whether this exact mutable dictionary can retain its dense string key storage.</param>
     /// <param name="orderedPairs">Whether key and value reading use only intrinsic codecs.</param>
@@ -42,7 +43,7 @@ internal static class DictionaryJsonReuseEmitter
         bool boundedSnapshot = false, bool properties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
         bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
         bool stableKeys = false, bool integerNames = false, bool stableIntegers = false, bool sharedKey = false,
-        bool compactIntegers = false)
+        bool compactIntegers = false, bool populateIntegers = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -164,7 +165,9 @@ internal static class DictionaryJsonReuseEmitter
             w.Line("    global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default) &&");
             w.Line("    global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(value, out var previous) &&");
             w.Line("    previous._count == oldCount && previous._freeCount == 0 ? previous._entries : null;");
-            propertyLookup = "if (prior is not null && count < oldCount && prior[count].Key == key) " +
+            string equal = key == GenericFormatterReuse.Real(key) ? "prior[count].Key == key" :
+                "global::System.Collections.Generic.EqualityComparer<" + key + ">.Default.Equals(prior[count].Key, key)";
+            propertyLookup = "if (prior is not null && count < oldCount && " + equal + ") " +
                 "itemValue = prior[count].Value; else { prior = null; " + lookup + " }";
         }
         w.Line("var entries = " + pool + ".Rent(" + capacity + ");");
@@ -294,6 +297,11 @@ internal static class DictionaryJsonReuseEmitter
             w.Close();
         }
         w.Line("value.Clear();");
+        if (populateIntegers)
+        {
+            w.Line("if (count >= 8 && global::LuminPack.Code.LuminPackMarshal.TryPopulateJsonIntegerKeys(value, entries, count))");
+            w.Indented(() => w.Line("return;"));
+        }
         w.Line("if (count != 0)");
         w.Open();
         w.Line("int index = 0;");

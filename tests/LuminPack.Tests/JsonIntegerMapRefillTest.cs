@@ -88,6 +88,113 @@ public sealed class JsonIntegerMapRefillTest
         Assert.Equal(new[] { 6, 7 }, custom.Values.ToArray());
     }
 
+    /// <summary>Checks grouped and trailing links including full-hash collisions and the chain limit.</summary>
+    /// <param name="count">The number of staged pairs with a common Int64 hash.</param>
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(11)]
+    [InlineData(101)]
+    [InlineData(102)]
+    public void StagedIntegerPairsKeepDistinctKeysWithEqualHashes(int count)
+    {
+        var target = new Dictionary<long, string>(count) { [-1] = "old" };
+        var control = new Dictionary<long, string>(count) { [-1] = "old" };
+        var pairs = Enumerable.Range(0, count).Select(i =>
+            new KeyValuePair<long, string>((long)i << 32 | (uint)i, "value " + i)).ToArray();
+        Assert.All(pairs, pair => Assert.Equal(0, pair.Key.GetHashCode()));
+        Assert.False(LuminPackMarshal.TryPopulateJsonIntegerKeys(target, pairs, count));
+        Assert.Equal("old", target[-1]);
+        target.Clear();
+        control.Clear();
+        bool populated = LuminPackMarshal.TryPopulateJsonIntegerKeys(target, pairs, count);
+        if (LuminPackMarshal.CanScanSparseDictionary() && LuminPackMarshal.CanPopulateDictionaryEntries<long, string>())
+            Assert.Equal(count is >= 8 and <= 101, populated);
+        if (!populated)
+        {
+            Assert.Empty(target);
+            if (LuminPackMarshal.TryGetDenseDictionaryView(target, out var empty))
+            {
+                Assert.All(empty._buckets, head => Assert.Equal(0, head));
+                for (int i = 0; i < count; i++)
+                    Assert.Null(empty._entries[i].Value);
+            }
+        }
+        foreach (var pair in pairs)
+        {
+            if (!populated)
+                target.Add(pair.Key, pair.Value);
+            control.Add(pair.Key, pair.Value);
+        }
+        Assert.Equal(pairs, target.ToArray());
+        foreach (var pair in pairs)
+            Assert.Same(pair.Value, target[pair.Key]);
+        if (LuminPackMarshal.TryGetDenseDictionaryView(target, out var view) &&
+            LuminPackMarshal.TryGetDenseDictionaryView(control, out var ordinary))
+            Assert.Equal(ordinary._version, view._version);
+    }
+
+    /// <summary>Checks that rejected duplicate batches restore empty buckets before replaying the original indexer.</summary>
+    [Fact]
+    public void DuplicateIntegerPairsCanReplayAfterAnyGroup()
+    {
+        var target = new Dictionary<int, long>(13);
+        var pairs = Enumerable.Range(0, 13).Select(i => new KeyValuePair<int, long>(i, i + (1L << 40))).ToArray();
+        Assert.False(LuminPackMarshal.TryPopulateJsonIntegerKeys(target, pairs, pairs.Length + 1));
+        Assert.False(LuminPackMarshal.TryPopulateJsonIntegerKeys(new Dictionary<int, long>(3), pairs, pairs.Length));
+        var comparer = EqualityComparer<int>.Create((x, y) => x == y, _ => throw new InvalidOperationException());
+        Assert.False(LuminPackMarshal.TryPopulateJsonIntegerKeys(new Dictionary<int, long>(13, comparer), pairs, pairs.Length));
+        for (int index = 1; index < pairs.Length; index++)
+        {
+            var duplicate = pairs.ToArray();
+            duplicate[index] = new(0, long.MaxValue);
+            Assert.False(LuminPackMarshal.TryPopulateJsonIntegerKeys(target, duplicate, duplicate.Length));
+            Assert.Empty(target);
+            if (LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+                Assert.All(view._buckets, head => Assert.Equal(0, head));
+            var control = new Dictionary<int, long>();
+            foreach (var pair in duplicate)
+                control[pair.Key] = pair.Value;
+            string json = "{" + string.Join(",", duplicate.Select(pair => "\"" + pair.Key + "\":" + pair.Value)) + "}";
+            var original = target;
+            LuminPackSerializer.DeserializeJson(json, ref target);
+            Assert.Same(original, target);
+            Assert.Equal(control.ToArray(), target.ToArray());
+            Assert.Equal(long.MaxValue, target[0]);
+            target.Clear();
+        }
+    }
+
+    /// <summary>Exercises different integer widths, table growth, a changed suffix and a non-default comparer.</summary>
+    [Fact]
+    public void ChangedIntegerKeysKeepTheOriginalDictionaryAndComparerCalls()
+    {
+        var target = Enumerable.Range(0, 32).ToDictionary(i => i, i => (long)i);
+        var retained = target;
+        foreach (int length in new[] { 33, 8, 32, 127, 256 })
+        {
+            var expected = Enumerable.Range(0, length).ToDictionary(
+                i => i < length / 2 ? i : -i, i => (long)i << 48);
+            var input = Encoding.UTF8.GetBytes(LuminPackSerializer.SerializeJson(expected));
+            LuminPackSerializer.DeserializeJson<Dictionary<int, long>, StrictUtf8>(input, ref target);
+            Assert.Same(retained, target);
+            Assert.Equal(expected.ToArray(), target.ToArray());
+            foreach (var pair in expected)
+                Assert.Equal(pair.Value, target[pair.Key]);
+        }
+
+        int calls = 0;
+        var comparer = EqualityComparer<int>.Create((x, y) => x == y, key => { calls++; return key; });
+        var custom = new Dictionary<int, long>(32, comparer) { [0] = -1 };
+        string json = LuminPackSerializer.SerializeJson(Enumerable.Range(0, 32).ToDictionary(i => i, i => (long)i));
+        calls = 0;
+        LuminPackSerializer.DeserializeJson(json, ref custom);
+        Assert.Same(comparer, custom.Comparer);
+        Assert.Equal(64, calls);
+    }
+
     /// <summary>Completes the read before overwriting a value that supplies the source bytes.</summary>
     [Fact]
     public void AliasedJsonCompletesBeforePublication()

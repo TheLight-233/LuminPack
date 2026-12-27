@@ -180,19 +180,20 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 });
     }
 
-    /// <summary>Checks the optional value-only commit for a staged string or integer dictionary.</summary>
+    /// <summary>Checks an optional commit operation for a staged string or integer dictionary.</summary>
     /// <param name="compilation">The consuming project's Core and framework references.</param>
     /// <param name="dictionary">The open framework dictionary definition.</param>
-    /// <param name="integer">Whether the key is a fixed-width integer.</param>
+    /// <param name="integerOperation">The integer operation, or null for the stable string commit.</param>
     /// <returns>Whether Core can accept an arbitrary value type and its complete staged pair array.</returns>
-    internal static bool HasStableKeyCommit(Compilation compilation, INamedTypeSymbol dictionary, bool integer = false)
+    internal static bool HasStagedKeyCommit(Compilation compilation, INamedTypeSymbol dictionary, string? integerOperation = null)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
         if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || pair is null)
             return false;
 
-        string name = integer ? "TryCommitStableIntegerKeys" : "TryCommitStableStringKeys";
+        bool integer = integerOperation != null;
+        string name = integerOperation ?? "TryCommitStableStringKeys";
         return owner.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
         {
             if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,

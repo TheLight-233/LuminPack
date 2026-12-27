@@ -43,6 +43,8 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadJsonTextProperty")));
         var noProperty = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
+        var noIntegerPopulate = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "TryPopulateJsonIntegerKeys")));
         var noIntegerCommit = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryCommitStableIntegerKeys")));
         var noIntegerHead = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -68,7 +70,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noJsonEntries, noIntegerPair, noIntegerWrites, noPropertyWrite, noTextPair, noIntegerCommit, noIntegerHead, noIntegerReaders, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noJsonEntries, noIntegerPair, noIntegerWrites, noPropertyWrite, noTextPair, noIntegerPopulate, noIntegerCommit, noIntegerHead, noIntegerReaders, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -98,6 +100,7 @@ internal static class SerializerStableStringDictionaryRegression
                 generated.Contains(".ReadJsonDictionaryKey<TLuminProfile>(", StringComparison.Ordinal) != (input != noSeededName) ||
                 generated.Contains(".TryWriteStringKeyProperty<TLuminProfile>(", StringComparison.Ordinal) != (input != noPropertyWrite) ||
                 generated.Contains(".ReadJsonTextProperty<TLuminProfile>(", StringComparison.Ordinal) != (input != noTextPair) ||
+                generated.Contains(".TryPopulateJsonIntegerKeys(value, entries, count)", StringComparison.Ordinal) != (input != noIntegerPopulate) ||
                 generated.Contains(".TryCommitStableIntegerKeys(value, entries, count)", StringComparison.Ordinal) != (input != noIntegerCommit) ||
                 generated.Contains(".TryWriteIntegerKeyProperty<TLuminProfile,", StringComparison.Ordinal) !=
                     (input != noIntegerPair && input != noIntegerWrites) ||
@@ -392,6 +395,13 @@ internal static class SerializerStableStringDictionaryRegression
                 if (LuminPackSerializer.SerializeJson(integerMap) != "{\"-2147483648\":3,\"1\":2}" ||
                     LuminPackSerializer.SerializeJson(new Dictionary<ushort, bool> { [7] = true }) != "{\"7\":true}")
                     throw new System.Exception("JSON integer key writers changed the property format.");
+                const string keys = "{\"1\":12,\"2\":13,\"3\":14,\"4\":15,\"5\":16,\"6\":17,\"7\":18,\"8\":19}";
+                var wide = new Dictionary<int, long>(8) { [0] = 1 };
+                var narrow = new Dictionary<int, short>(8) { [0] = 1 };
+                LuminPackSerializer.DeserializeJson(keys, ref wide);
+                LuminPackSerializer.DeserializeJson(keys, ref narrow);
+                if (wide.Count != 8 || narrow.Count != 8 || wide[8] != 19 || narrow[8] != 19)
+                    throw new System.Exception("A shared integer dictionary lost a changed key.");
                 var oldMap = integerMap;
                 LuminPackSerializer.DeserializeJson("{\"-2147483648\":4,\"1\":5}", ref integerMap);
                 if (!object.ReferenceEquals(oldMap, integerMap) || integerMap[int.MinValue] != 4 || integerMap[1] != 5)

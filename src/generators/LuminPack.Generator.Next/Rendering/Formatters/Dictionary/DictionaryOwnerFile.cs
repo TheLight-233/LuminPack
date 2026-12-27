@@ -1252,7 +1252,8 @@ internal static class DictionaryOwnerFile
                         compactIntegers: contractModel?.Supports("JsonCompactIntegerProperties") == true,
                         integerNames: contractModel?.Supports("JsonIntegerProperties") == true,
                         sharedKey: contractModel?.Supports("JsonDictionaryKey") == true,
-                        stableIntegers: key == GenericFormatterReuse.Real(key) && contractModel?.Supports("JsonStableIntegerKeys") == true,
+                        populateIntegers: contractModel?.Supports("JsonPopulateIntegerKeys") == true,
+                        stableIntegers: contractModel?.Supports("JsonStableIntegerKeys") == true,
                         orderedPairs: contractModel?.Supports("JsonPositionalPairs") == true,
                         stableKeys: key == "string" && contractModel?.Supports("JsonStableKeys") == true,
                         compactScalarLease: GenericIdentity.IsRaw(GenericFormatterReuse.Real(key)) &&

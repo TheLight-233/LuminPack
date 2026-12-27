@@ -1464,8 +1464,8 @@ internal static class PairedDictionaryOwnerTemplate
                             integerNames: context.Supports("JsonIntegerProperties"),
                             sharedKey: context.Supports("JsonDictionaryKey"),
                             properties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
-                            stableIntegers: context.UsesRawOrStringEntries && key == GenericFormatterReuse.Real(key) &&
-                                context.Supports("JsonStableIntegerKeys"),
+                            populateIntegers: context.UsesRawOrStringEntries && context.Supports("JsonPopulateIntegerKeys"),
+                            stableIntegers: context.UsesRawOrStringEntries && context.Supports("JsonStableIntegerKeys"),
                             orderedPairs: context.UsesRawOrStringEntries && context.Supports("JsonPositionalPairs"));
                         w.Close();
                         w.Blank();

@@ -287,9 +287,13 @@ internal static class FormatterCapabilities
                     result.Add("JsonObjectCapacity");
                 if (mutable && FormatterRuntimeTraits.HasStrictJsonProfile(compilation) &&
                     compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } dictionaryType &&
-                    (scalar || FormatterConcurrentTraits.HasDictionaryView(compilation, dictionaryType, "TryGetDenseDictionaryView")) &&
-                    FormatterConcurrentTraits.HasStableKeyCommit(compilation, dictionaryType, integer: true))
-                    result.Add("JsonStableIntegerKeys");
+                    (scalar || FormatterConcurrentTraits.HasDictionaryView(compilation, dictionaryType, "TryGetDenseDictionaryView")))
+                {
+                    if (FormatterConcurrentTraits.HasStagedKeyCommit(compilation, dictionaryType, "TryCommitStableIntegerKeys"))
+                        result.Add("JsonStableIntegerKeys");
+                    if (FormatterConcurrentTraits.HasStagedKeyCommit(compilation, dictionaryType, "TryPopulateJsonIntegerKeys"))
+                        result.Add("JsonPopulateIntegerKeys");
+                }
             }
         }
         if (modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
@@ -309,7 +313,7 @@ internal static class FormatterCapabilities
                 if (direct && FormatterConcurrentTraits.HasJsonStringMapReader(compilation, mutableMap, prepared: true))
                     result.Add("PreparedJsonStringMap");
                 if (definition != "System.Collections.ObjectModel.ReadOnlyDictionary" &&
-                    FormatterConcurrentTraits.HasStableKeyCommit(compilation, mutableMap))
+                    FormatterConcurrentTraits.HasStagedKeyCommit(compilation, mutableMap))
                 {
                     result.Add("JsonStableKeys");
                     if (flat)
@@ -570,7 +574,7 @@ internal static class FormatterCapabilities
         {
             if (FormatterRuntimeTraits.HasEnumeratedStringKeyCheck(compilation))
                 result.Add("EnumeratedStringKey");
-            if (modern && !unity && FormatterConcurrentTraits.HasStableKeyCommit(compilation, named.OriginalDefinition) &&
+            if (modern && !unity && FormatterConcurrentTraits.HasStagedKeyCommit(compilation, named.OriginalDefinition) &&
                 FormatterConcurrentTraits.HasDictionaryView(compilation, named.OriginalDefinition, "TryGetDenseDictionaryView"))
                 result.Add("StableStringKeyCommit");
             if (result.Contains("StableStringKeyCommit") && CanCompareImmutableBytes(compilation, named.TypeArguments[1]) &&
