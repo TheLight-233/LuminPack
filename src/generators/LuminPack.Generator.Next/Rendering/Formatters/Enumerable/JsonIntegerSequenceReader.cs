@@ -23,7 +23,9 @@ internal static class JsonIntegerSequenceReader
         var w = c.W;
         int localSlots = JsonIntegerRunReader.LocalSlots(set, type, element);
         string exact = "(value is null || value.GetType() == typeof(" + type + ")) && ";
-        if (sequenceInterface)
+        if (kind == CollectionKind.Wrapper)
+            WrapperJsonIntegerReader.Emit(c, set.FindFormatter(type)?.Definition, localSlots);
+        else if (sequenceInterface)
             JsonIntegerRunReader.Lease(w, element, () => Interface(w, element), localSlots: localSlots);
         else if (setInterface || kind == CollectionKind.HashSet)
         {

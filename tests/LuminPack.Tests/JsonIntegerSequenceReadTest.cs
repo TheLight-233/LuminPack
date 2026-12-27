@@ -1,4 +1,8 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Text;
 using LuminPack;
 using LuminPack.Option;
@@ -150,6 +154,111 @@ public sealed class JsonIntegerSequenceReadTest
         Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson("[3,4,5,6,9223372036854775808]", ref queue));
         Assert.Same(prior, queue);
         Assert.Equal(new long[] { 3, 4, 5, 6 }, queue);
+    }
+
+    /// <summary>Only directly list-backed wrappers may copy a completed integer run into mutable storage.</summary>
+    /// <param name="count">The short, boundary or pooled input length.</param>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(32)]
+    [InlineData(64)]
+    [InlineData(513)]
+    public void WrappersKeepTheirStorageAndPublicationRules(int count)
+    {
+        var items = Enumerable.Range(-4, count).ToArray();
+        string json = LuminPackSerializer.SerializeJson(items);
+        var backing = new List<int> { 77, 88 };
+        var mutable = new Collection<int>(backing);
+        var observed = new ObservableCollection<int> { 1 };
+        var builder = new ReadOnlyCollectionBuilder<int> { 42 };
+        var prior = (mutable, observed, builder);
+        using var oldList = backing.GetEnumerator();
+        using var oldObservable = observed.GetEnumerator();
+        using var oldBuilder = builder.GetEnumerator();
+        LuminPackSerializer.DeserializeJson(json, ref mutable);
+        LuminPackSerializer.DeserializeJson<ObservableCollection<int>, TestStrictUtf8Length>(Encoding.UTF8.GetBytes(json), ref observed);
+        LuminPackSerializer.DeserializeJson(json, ref builder);
+        Assert.Same(prior.mutable, mutable);
+        Assert.Same(prior.observed, observed);
+        Assert.Same(prior.builder, builder);
+        Assert.Equal(items, backing);
+        Assert.Equal(items, observed);
+        Assert.Equal(items, builder);
+        Assert.Throws<InvalidOperationException>(() => oldList.MoveNext());
+        Assert.Throws<InvalidOperationException>(() => oldObservable.MoveNext());
+        Assert.Throws<InvalidOperationException>(() => oldBuilder.MoveNext());
+
+        var readOnly = new ReadOnlyCollection<int>(new[] { 123 });
+        var readOnlyObservable = new ReadOnlyObservableCollection<int>(new ObservableCollection<int> { 456 });
+        var old = (readOnly, readOnlyObservable);
+        LuminPackSerializer.DeserializeJson(json, ref readOnly);
+        LuminPackSerializer.DeserializeJson(json, ref readOnlyObservable);
+        Assert.NotSame(old.readOnly, readOnly);
+        Assert.NotSame(old.readOnlyObservable, readOnlyObservable);
+        Assert.Equal(items, readOnly);
+        Assert.Equal(items, readOnlyObservable);
+        Assert.Equal(123, Assert.Single(old.readOnly));
+        Assert.Equal(456, Assert.Single(old.readOnlyObservable));
+    }
+
+    /// <summary>Notifications and derived overrides still run in the original clear and insert order.</summary>
+    [Fact]
+    public void IntegerWrappersRespectPublicMutations()
+    {
+        const string json = "[4,5,6,7]";
+        var observed = new ObservableCollection<int> { 23 };
+        var changes = new List<int>();
+        observed.CollectionChanged += (_, args) =>
+        {
+            if (args.Action == NotifyCollectionChangedAction.Reset)
+                changes.Add(-1);
+            else
+                changes.Add((int)args.NewItems![0]!);
+        };
+        LuminPackSerializer.DeserializeJson(json, ref observed);
+        Assert.Equal(new[] { -1, 4, 5, 6, 7 }, changes);
+
+        var properties = new ObservableCollection<int> { 23 };
+        var counts = new List<int>();
+        ((INotifyPropertyChanged)properties).PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(properties.Count))
+                counts.Add(properties.Count);
+        };
+        LuminPackSerializer.DeserializeJson(json, ref properties);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4 }, counts);
+        Collection<int> specialized = new OffsetCollection();
+        LuminPackSerializer.DeserializeJson(json, ref specialized);
+        Assert.Equal(new[] { 14, 15, 16, 17 }, specialized);
+
+        var inner = new List<int> { 91 };
+        var nested = new Collection<int>(new ReadOnlyCollection<int>(inner));
+        Assert.Throws<NotSupportedException>(() => LuminPackSerializer.DeserializeJson(json, ref nested));
+        Assert.Equal(91, Assert.Single(inner));
+    }
+
+    /// <summary>A failed compact probe must retain each public insertion through the last complete value.</summary>
+    [Fact]
+    public void IntegerWrappersKeepFailurePrefixes()
+    {
+        const string json = "[1,2,3,4,5,6,7,8,9,10,11,2147483648]";
+        var mutable = new Collection<int> { 93 };
+        var observed = new ObservableCollection<int> { 94 };
+        var builder = new ReadOnlyCollectionBuilder<int> { 95 };
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson(json, ref mutable));
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson(json, ref observed));
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson(json, ref builder));
+        var expected = Enumerable.Range(1, 11);
+        Assert.Equal(expected, mutable);
+        Assert.Equal(expected, observed);
+        Assert.Equal(expected, builder);
+    }
+
+    /// <summary>An insertion hook that would be bypassed by writes to the underlying list.</summary>
+    private sealed class OffsetCollection : Collection<int>
+    {
+        /// <inheritdoc/>
+        protected override void InsertItem(int index, int item) => base.InsertItem(index, item + 10);
     }
 
     /// <summary>A derived list must not enter the exact list path.</summary>

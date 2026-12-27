@@ -163,6 +163,8 @@ internal static class FormatterCapabilities
             "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder")
         {
             var element = named.TypeArguments[0];
+            if (modern && !unity)
+                CaptureIntegerRunReader(compilation, element, result);
             if (modern && !unity && definition is ("System.Collections.ObjectModel.ReadOnlyCollection" or
                 "System.Collections.ObjectModel.ReadOnlyObservableCollection") && element.SpecialType == SpecialType.System_String &&
                 FormatterRuntimeTraits.HasStringSpanReader(compilation, element))

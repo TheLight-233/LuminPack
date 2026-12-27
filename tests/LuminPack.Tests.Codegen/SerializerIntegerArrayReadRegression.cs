@@ -57,6 +57,9 @@ internal static class SerializerIntegerArrayReadRegression
                     all.Contains("stackalloc int[64]", StringComparison.Ordinal) != local ||
                     all.Contains("stackalloc long[32]", StringComparison.Ordinal) != local)
                     throw new InvalidOperationException("Incorrect local integer staging in " + mode);
+                if (all.Contains("priorItems = value is null ? null :", StringComparison.Ordinal) != intact ||
+                    all.Contains("priorItems = wrapperList;", StringComparison.Ordinal) != intact)
+                    throw new InvalidOperationException("Incorrect integer wrapper checks in " + mode);
                 if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (intact && metadata != noAppend))
                     throw new InvalidOperationException("Incorrect queue publication in " + mode);
                 int primitives = all.Split(".TryRentPrimitiveArray<", StringSplitOptions.None).Length - 1;
@@ -230,6 +233,19 @@ internal static class SerializerIntegerArrayReadRegression
                 LuminPackSerializer.DeserializeJson(json, ref sequence);
                 LuminPackSerializer.DeserializeJson(json, ref segment);
                 LuminPackSerializer.DeserializeJson(json, ref immutable);
+            }
+
+            public static void ReadWrapped(string json, ref System.Collections.ObjectModel.Collection<int> mutable,
+                ref System.Collections.ObjectModel.ObservableCollection<long> observable,
+                ref System.Collections.ObjectModel.ReadOnlyCollection<short> readOnly,
+                ref System.Collections.ObjectModel.ReadOnlyObservableCollection<sbyte> readOnlyObservable,
+                ref System.Runtime.CompilerServices.ReadOnlyCollectionBuilder<ushort> builder)
+            {
+                LuminPackSerializer.DeserializeJson(json, ref mutable);
+                LuminPackSerializer.DeserializeJson(json, ref observable);
+                LuminPackSerializer.DeserializeJson(json, ref readOnly);
+                LuminPackSerializer.DeserializeJson(json, ref readOnlyObservable);
+                LuminPackSerializer.DeserializeJson(json, ref builder);
             }
 
             public static void Read(string json, ref int[] numbers, ref long[,] rectangle, ref List<ushort> list,
