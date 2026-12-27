@@ -227,6 +227,87 @@ public sealed class WrapperStringRefillTest
         Assert.Equal(new string?[] { "okay", null }, target.Values);
     }
 
+    /// <summary>Checks publication of each complete string and retention of equal array slots.</summary>
+    /// <param name="width">The length of the short or medium compact strings.</param>
+    [Theory]
+    [InlineData(4)]
+    [InlineData(7)]
+    [InlineData(16)]
+    [InlineData(19)]
+    [InlineData(33)]
+    public void BinaryArrayWrapperKeepsCheckedSlots(int width)
+    {
+        string kept = new('a', width);
+        string[] items = [new('a', width), new('b', width), new('c', width), new('d', width), null!, "", new('雪', width)];
+        string[] storage = [kept, "old", "old", "old", "old", "old", "last"];
+        var prior = new ReadOnlyCollection<string>(storage);
+        var value = prior;
+        byte[] wire = LuminPackSerializer.Serialize(new ReadOnlyCollection<string>(items));
+        bool reuse = LuminPackCollectionAccess.GetArrayBackedWrapperItems(prior, storage.Length) is not null;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref value));
+        Assert.Same(prior, value);
+        Assert.Same(kept, storage[0]);
+        if (reuse)
+            Assert.Equal(items[..^1], storage[..^1]);
+        else
+            Assert.Equal("old", storage[1]);
+        Assert.Equal("last", storage[^1]);
+
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire.AsSpan(), ref value));
+        Assert.Equal(items, value.ToArray());
+        Assert.Equal(reuse, ReferenceEquals(prior, value));
+        if (reuse)
+            Assert.Same(kept, value[0]);
+    }
+
+    /// <summary>Checks a seeded or changed first value and the independent tail of the replacement list.</summary>
+    /// <param name="match">Whether the first string is equal to the prior one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BinaryReadOnlyObservablePublishesOnlyACompleteList(bool match)
+    {
+        string first = new('p', 9);
+        string second = new('q', 11);
+        var source = new ObservableCollection<string> { first, second, "old", "old tail" };
+        var original = new ReadOnlyObservableCollection<string>(source);
+        var result = original;
+        string[] items = [match ? new('p', 9) : "changed", new('q', 11), null!, new('雪', 7)];
+        var wire = LuminPackSerializer.Serialize(new ReadOnlyObservableCollection<string>(new(items)));
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref result));
+        Assert.Same(original, result);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref result));
+        Assert.NotSame(original, result);
+        if (match && LuminPackCollectionAccess.GetSequenceStorage(original) is List<string>)
+        {
+            Assert.Same(first, result[0]);
+            Assert.Same(second, result[1]);
+        }
+        Assert.Equal(new[] { first, second, "old", "old tail" }, original.ToArray());
+        source.Clear();
+        Assert.Equal(items, result.ToArray());
+    }
+
+    /// <summary>Applies an outer quota to both array slots and the private observable tail.</summary>
+    /// <param name="observable">Whether the oversized value is in the second wrapper.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BinaryReadOnlyWrappersKeepTheEnclosingQuota(bool observable)
+    {
+        var input = new ReadOnlyStringQuotaEnvelope
+        {
+            Array = new(new[] { "ok", observable ? "fine" : "oversized" }),
+            Observable = new(new ObservableCollection<string> { "ok", observable ? "oversized" : "fine" })
+        };
+        var target = new ReadOnlyStringQuotaEnvelope();
+        var prior = target.Observable;
+        var wire = LuminPackSerializer.Serialize(input);
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.Same(prior, target.Observable);
+        Assert.Equal("old", target.Observable[1]);
+    }
+
     /// <summary>Reuses only string objects and never mutates the list of an earlier read-only wrapper.</summary>
     [Fact]
     public void BinaryReadOnlyObservableOwnsANewList()
@@ -290,6 +371,14 @@ public sealed class WrapperStringRefillTest
         LuminPackSerializer.Deserialize(wire.AsSpan(), ref observed);
         Assert.Equal(expected, events);
     }
+}
+
+/// <summary>Checks nested wrapper reads under a bounded input policy.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+public sealed partial class ReadOnlyStringQuotaEnvelope
+{
+    public ReadOnlyCollection<string> Array = new(new[] { "ok", "old" });
+    public ReadOnlyObservableCollection<string> Observable = new(new ObservableCollection<string> { "ok", "old" });
 }
 
 /// <summary>Exercises checked strings in the generated read-only collection builder owner.</summary>

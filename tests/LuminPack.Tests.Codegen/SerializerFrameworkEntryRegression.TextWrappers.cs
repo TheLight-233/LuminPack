@@ -119,6 +119,7 @@ internal static partial class SerializerFrameworkEntryRegression
         var original = compilation.References.OfType<PortableExecutableReference>().Single(reference => Path.GetFileName(reference.FilePath) == "LuminPack.Core.dll");
         GeneratorDriver CreateNext() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
         var driver = CreateNext();
+        VerifyReadOnlyStringSlots(compilation, parse, mode, original);
         const string operation = "TryAllocateStringSequenceRecord";
         foreach (bool available in mode == "Minimal" ? new[] { true, false, true } : [true])
         {
@@ -130,6 +131,56 @@ internal static partial class SerializerFrameworkEntryRegression
             Require(entries == (available ? 4 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
             if (mode == "Minimal")
                 Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale string sequence capability.");
+            Execute(output);
+        }
+    }
+
+    /// <summary>Exercises the Next read-only wrapper owners with and without the runtime span reader.</summary>
+    /// <param name="compilation">The existing consumer references.</param>
+    /// <param name="parse">The target parser configuration.</param>
+    /// <param name="mode">The current generation tier.</param>
+    /// <param name="original">The complete runtime metadata.</param>
+    private static void VerifyReadOnlyStringSlots(CSharpCompilation compilation, CSharpParseOptions parse, string mode,
+        PortableExecutableReference original)
+    {
+        const string source = """
+            using System;
+            using System.Collections.ObjectModel;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly:LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            public static class FrameworkEntry
+            {
+                public static void Check()
+                {
+                    string[] items = ["record", "é", "", null, new string('雪', 23), "tail"];
+                    var readOnly = new ReadOnlyCollection<string>(new string[items.Length]);
+                    var observed = new ReadOnlyObservableCollection<string>(new ObservableCollection<string>(items));
+                    var previous = observed;
+                    var input = LuminPackSerializer.Serialize(observed);
+                    if (LuminPackSerializer.Deserialize(input, ref readOnly) != input.Length ||
+                        LuminPackSerializer.Deserialize(input, ref observed) != input.Length ||
+                        ReferenceEquals(observed, previous) || !System.Linq.Enumerable.SequenceEqual(items, observed) ||
+                        !System.Linq.Enumerable.SequenceEqual(items, readOnly))
+                        throw new InvalidOperationException("A read-only wrapper lost a string.");
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source.Replace("MODE", mode, StringComparison.Ordinal), parse, "ReadOnlySlots.cs");
+        compilation = compilation.ReplaceSyntaxTree(compilation.SyntaxTrees.Single(), tree);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        foreach (bool available in mode == "Minimal" ? new[] { true, false, true } : [true])
+        {
+            var current = available ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+                FrameworkRuntimeMetadata.WithoutMethods(original.FilePath!, "ReadStrings")));
+            driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            foreach (string name in new[] { "ReadOnlyCollection", "ReadOnlyObservableCollection" })
+            {
+                bool bulk = Trees(driver).Any(text => text.Contains("struct " + name + "OfStringFormatter", StringComparison.Ordinal) &&
+                    text.Contains(".ReadStrings<TLuminProfile>", StringComparison.Ordinal));
+                Require(bulk == available, "Stale string slot reader in " + name + " for " + mode);
+            }
             Execute(output);
         }
     }

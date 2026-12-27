@@ -88,10 +88,32 @@ internal static class WrapperTraversal
         body.Add("operationState.CheckBuffer();");
     }
 
-    /// <summary>Reads the payload block of <c>length</c> raw elements into a span.</summary>
+    // These built-in profiles decode the same checked slots in both the seeded and fresh branches.
+    private const string IsLengthProfile =
+        "typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions) || " +
+        "typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) || " +
+        "typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf8LengthOptions)";
+
+    /// <summary>Reads a wrapper block into its destination using the compiled element profile.</summary>
     /// <param name="c">The owner context.</param>
     /// <param name="span">The destination span expression.</param>
-    internal static void ReadSpan(EnumerableOwnerContext c, string span) => c.ReadBlock(span);
+    internal static void ReadSpan(EnumerableOwnerContext c, string span)
+    {
+        if (!c.Text || !c.Supports("ReadOnlyWrapperStrings"))
+        {
+            c.ReadBlock(span);
+            return;
+        }
+
+        // Preserve the individual read calls of custom profiles.
+        var w = c.W;
+        w.Line("if (" + IsLengthProfile + ")");
+        w.Indented(() => w.Line("operationState.ReadStrings<TLuminProfile>(" + span + ");"));
+        w.Line("else");
+        w.Open();
+        c.ReadBlock(span);
+        w.Close();
+    }
 
     /// <summary>Renders a wrapper owner whose binary write is the shared wrapper write.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -437,14 +459,26 @@ internal static class WrapperTraversal
     {
         const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
         const string marshal = "global::LuminPack.Code.LuminPackMarshal.";
-        const string test = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
         var w = c.W;
-        w.Line("if (value is not null && length != 0 && (" + test + "LuminPackDefaultOptions) ||");
-        w.Line("    " + test + "LuminPackUtf16LengthOptions) || " + test + "LuminPackUtf8LengthOptions)) &&");
+        w.Line("if (value is not null && length != 0 && (" + IsLengthProfile + ") &&");
         w.Line("    " + access + (mutable ? "GetUnobservedObservableList(value)" : "GetSequenceStorage<string>(value)") +
             " is global::System.Collections.Generic.List<string> previous && previous.Count == length)");
         w.Open();
         w.Line("var prior = " + marshal + "GetListSpan(previous" + (mutable ? ", length" : "") + ");");
+        if (!mutable && c.Supports("ReadOnlyWrapperStrings"))
+        {
+            // Seed the independent list only when the first item matched. A changed
+            // sequence can decode the rest directly into the fresh slots.
+            w.Line("string? first = prior[0];");
+            w.Line("string? decoded = operationState.Read<TLuminProfile>(first);");
+            w.Line("span[0] = decoded!;");
+            w.Line("span = span.Slice(1);");
+            w.Line("length--;");
+            w.Line("if (global::System.Object.ReferenceEquals(decoded, first))");
+            w.Indented(() => w.Line("prior.Slice(1).CopyTo(span);"));
+            w.Close();
+            return;
+        }
         w.Line("int filled = 0;");
 
         if (mutable)

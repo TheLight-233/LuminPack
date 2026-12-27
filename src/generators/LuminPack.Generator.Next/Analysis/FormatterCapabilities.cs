@@ -134,6 +134,10 @@ internal static class FormatterCapabilities
             "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder")
         {
             var element = named.TypeArguments[0];
+            if (modern && !unity && definition is ("System.Collections.ObjectModel.ReadOnlyCollection" or
+                "System.Collections.ObjectModel.ReadOnlyObservableCollection") && element.SpecialType == SpecialType.System_String &&
+                FormatterRuntimeTraits.HasStringSpanReader(compilation, element))
+                result.Add("ReadOnlyWrapperStrings");
             if (modern && !unity && definition is ("System.Collections.ObjectModel.ObservableCollection" or
                 "System.Collections.ObjectModel.ReadOnlyObservableCollection") && element.IsUnmanagedType &&
                 compilation.GetTypeByMetadataName("System.Collections.Generic.List`1") is { } listType &&
