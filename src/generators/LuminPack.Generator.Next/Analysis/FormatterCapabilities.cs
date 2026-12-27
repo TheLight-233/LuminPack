@@ -249,12 +249,13 @@ internal static class FormatterCapabilities
             "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableSortedDictionary" or
             "System.Collections.Immutable.IImmutableDictionary" or "System.Collections.Frozen.FrozenDictionary" or
             "System.Collections.Concurrent.ConcurrentDictionary";
+        if (propertyMap && (named.TypeArguments[0].SpecialType == SpecialType.System_String || IsJsonInteger(named.TypeArguments[0])) &&
+            definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+                "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" &&
+            FormatterConcurrentTraits.HasJsonDictionaryEntries(compilation))
+            result.Add("JsonDictionaryEntries");
         if (propertyMap && named.TypeArguments[0].SpecialType == SpecialType.System_String)
         {
-            if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
-                "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" &&
-                FormatterConcurrentTraits.HasJsonDictionaryEntries(compilation))
-                result.Add("JsonDictionaryEntries");
             if (FormatterConcurrentTraits.HasJsonStringKeyProperty(compilation, named.TypeArguments[1]))
                 result.Add("JsonStringKeyProperty");
             if (FormatterConcurrentTraits.HasJsonDictionaryProperty(compilation, pair: false))
@@ -268,6 +269,11 @@ internal static class FormatterCapabilities
             if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation))
                 result.Add("JsonIntegerProperties");
             var value = named.TypeArguments[1];
+            bool text = value.SpecialType == SpecialType.System_String;
+            if ((text || IsJsonInteger(value)) && FormatterConcurrentTraits.HasJsonIntegerPropertyWriter(compilation, pair: true, text: text))
+                result.Add("JsonIntegerKeyProperty");
+            else if (FormatterConcurrentTraits.HasJsonIntegerPropertyWriter(compilation, pair: false))
+                result.Add("JsonIntegerPropertyName");
             bool mutable = definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
                 "System.Collections.Generic.IReadOnlyDictionary";
             bool scalar = value.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(value) &&

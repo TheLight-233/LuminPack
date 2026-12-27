@@ -1175,8 +1175,10 @@ internal static class DictionaryOwnerFile
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, properties: properties,
-                        stringKeyProperty: contractModel?.Supports("JsonStringKeyProperty") == true);
-                    if (properties && key == "string" && contractModel?.Supports("JsonDictionaryEntries") == true)
+                        stringKeyProperty: contractModel?.Supports("JsonStringKeyProperty") == true,
+                        integerKeyProperty: contractModel?.Supports("JsonIntegerKeyProperty") == true,
+                        integerPropertyName: contractModel?.Supports("JsonIntegerPropertyName") == true);
+                    if (properties && contractModel?.Supports("JsonDictionaryEntries") == true)
                         pairWriter.WriteDictionary("value", dictionary, known: false);
                     else
                     {

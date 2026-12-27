@@ -32,6 +32,17 @@ public ref partial struct LuminPackJsonWriter
             return true;
         }
 
+        return CompleteTextProperty<TOptions>(head, value);
+    }
+
+    /// <summary>Finishes a bounded short string or null after an uncommitted property head.</summary>
+    /// <typeparam name="TOptions">The admitted profile.</typeparam>
+    /// <param name="head">The property head width in bytes.</param>
+    /// <param name="value">The captured short string or null.</param>
+    /// <returns>True after completing the property, including any scalar escape fallback.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool CompleteTextProperty<TOptions>(int head, string? value) where TOptions : struct, ILuminPackOptions
+    {
         ref byte token = ref Unsafe.Add(ref Current, head);
         bool utf8 = default(TOptions).JsonByteCount(1) == 1;
         if (value is null)

@@ -1178,7 +1178,9 @@ internal static class PairedDictionaryOwnerTemplate
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         context.Supports("JsonIntegerPair") && context.RawPairs, utf8Only: context.Supports("PriorityQueueTraversal"),
                         capturedPair: spec.CapturesJsonPairs, properties: properties, keyName: spec.KeyMember, valueName: spec.ValueMember,
-                        stringKeyProperty: context.Supports("JsonStringKeyProperty"));
+                        stringKeyProperty: context.Supports("JsonStringKeyProperty"),
+                        integerKeyProperty: context.Supports("JsonIntegerKeyProperty"),
+                        integerPropertyName: context.Supports("JsonIntegerPropertyName"));
                     bool hashTree = EmitTree("ImmutableDictionary", "CopyImmutableHashTree");
                     bool sortedTree = EmitTree("ImmutableSortedDictionary", "CopyImmutableSortedTree");
                     if ((hashTree || sortedTree) && !dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))
@@ -1259,11 +1261,14 @@ internal static class PairedDictionaryOwnerTemplate
                         }
                         else
                         {
-                            w.Line("if (value.GetType() == typeof(" + concrete + "))");
-                            w.Indented(() => w.Line("WriteKnown(ref writer, " + memory + ".As<" + concrete + ">(value));"));
-                            if (properties && key == "string" && context.Supports("ReadOnlyTypedDictionaryStorage"))
+                            if (!readOnlyWrapper || !properties || !context.Supports("ReadOnlyTypedDictionaryStorage"))
                             {
-                                w.Line("else if (value is global::System.Collections.ObjectModel.ReadOnlyDictionary<string, " + value + "> readOnly &&");
+                                w.Line("if (value.GetType() == typeof(" + concrete + "))");
+                                w.Indented(() => w.Line("WriteKnown(ref writer, " + memory + ".As<" + concrete + ">(value));"));
+                            }
+                            if (properties && context.Supports("ReadOnlyTypedDictionaryStorage"))
+                            {
+                                w.Line((readOnlyWrapper ? "if (" : "else if (") + "value is global::System.Collections.ObjectModel.ReadOnlyDictionary<" + key + ", " + value + "> readOnly &&");
                                 w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(readOnly) is { } backing)");
                                 w.Indented(() => w.Line("WriteKnown(ref writer, backing);"));
                             }
@@ -1273,7 +1278,7 @@ internal static class PairedDictionaryOwnerTemplate
                             EmitLocalLoop("WriteInterface", dictionary);
                         }
                     }
-                    else if (properties && key == "string" && context.Supports("JsonDictionaryEntries"))
+                    else if (properties && context.Supports("JsonDictionaryEntries"))
                     {
                         pairWriter.WriteDictionary("value", dictionary, known: false);
                     }
@@ -1313,7 +1318,7 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line(w.MethodImpl("NoInlining"));
                         w.Line("static void " + method + "(scoped ref " + jsonWriter + " writer, " + input + " items)");
                         w.Open();
-                        if (method == "WriteKnown" && properties && key == "string" && context.Supports("JsonDictionaryEntries"))
+                        if (method == "WriteKnown" && properties && context.Supports("JsonDictionaryEntries"))
                             pairWriter.WriteDictionary("items", input, known: true);
                         else
                             EmitLoop(source);

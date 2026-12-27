@@ -751,6 +751,29 @@ internal static class FormatterConcurrentTraits
         HasJsonWriterOperation(compilation, "TryWriteStringKeyProperty", compilation.GetSpecialType(SpecialType.System_String), value,
             SpecialType.System_Boolean);
 
+    /// <summary>Checks a quoted integer name operation or the complete captured property overload.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="pair">Whether the operation must also accept the value.</param>
+    /// <param name="text">Whether the second operand is a string instead of an integer.</param>
+    /// <returns>Whether the closed call can use the requested optional Core operation.</returns>
+    internal static bool HasJsonIntegerPropertyWriter(Compilation compilation, bool pair, bool text = false)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter");
+        string name = pair ? "TryWriteIntegerKeyProperty" : "TryWriteIntegerPropertyName";
+        return options != null && writer?.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false,
+                ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+            method.Parameters.Length == (pair ? 2 : 1) && method.Arity == (pair && !text ? 3 : 2) &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.TypeParameters.Skip(1).All(type => type is { HasUnmanagedTypeConstraint: true, ConstraintTypes.Length: 0 }) &&
+            method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.TypeParameters[1]) &&
+            (!pair || (text ? method.Parameters[1].Type.SpecialType == SpecialType.System_String :
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, method.TypeParameters[2])))) == true;
+    }
+
     /// <summary>Checks a profile-specialized JSON writer overload with two by-value operands.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <param name="name">The operation name.</param>
