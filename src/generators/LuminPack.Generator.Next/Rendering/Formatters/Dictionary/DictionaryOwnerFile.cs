@@ -83,6 +83,7 @@ internal static class DictionaryOwnerFile
         bool smallDenseInt32Write = rawPairWrite && contractModel?.Supports("SmallDenseInt32Dictionary") == true;
         bool packedPairRead = pair && contractModel?.Supports("ReadPackedRawPairs") == true;
         bool expandPairs = pair && contractModel?.Supports("ExpandDenseRawPairs") == true;
+        bool populatePairs = expandPairs && contractModel?.Supports("PopulateRawDictionary") == true;
         bool textPairWrite = !sparse && rawKey != rawValue && contractModel?.Supports("BinaryTextPair") == true;
         bool dense = set.Options?.DenseDictionaryView == true;
         bool stringPairCursor = dense && !rawKey && contractModel?.Supports("BinaryStringPairCursor") == true;
@@ -560,13 +561,18 @@ internal static class DictionaryOwnerFile
                         // Raw keys and values carry no identity and run no user code, so an empty default-comparer destination is refilled
                         // through the fresh bucket build and keeps its capacity and enumeration order.
                         w.Line("if (value.Count == 0 && global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(value, out var existingView) &&");
-                        w.Line("    global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default))");
+                        string comparer = "global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default)";
+                        w.Line(contractModel?.Supports("StoredDictionaryComparer") == true
+                            ? "    (existingView._comparer is null || " + comparer + "))"
+                            : "    " + comparer + ")");
                         w.Open();
                         ValidateRawPairs("refillSource", "refillBytes");
                         PreserveRefillSource();
                         w.Line("int refillVersion = existingView._version;");
                         w.Line("var refillView = global::LuminPack.Code.LuminPackMarshal.PrepareDictionaryRefill(value, length);");
                         w.Line("ref var refillRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(refillView._entries!);");
+                        if (populatePairs)
+                            EmitRawPopulation("refillView", "refillSource", "refillBytes", "refillView._version = unchecked(refillVersion + length + 1);");
                         FillRawEntries("refillView", "refillRef", "refillSource", "refillBytes", "refillEntry", "refillRemaining");
                         w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryRebuildFreshDictionaryBuckets(refillView, length))");
                         w.Indented(() => w.Line("ReplayRejectedRefill(value, ref refillRef, length);"));
@@ -627,6 +633,8 @@ internal static class DictionaryOwnerFile
                     w.Line("var result = new " + dictionary + "(length);");
                     w.Line("var dictionaryView = global::LuminPack.Code.LuminPackMarshal.GetDictionaryView(result);");
                     w.Line("ref var firstEntry = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
+                    if (populatePairs)
+                        EmitRawPopulation("dictionaryView", "source", "byteCount", "value = result;");
                     if (pair)
                         FillRawEntries("dictionaryView", "firstEntry", "source", "byteCount", "entry", "remaining");
                     else
@@ -911,6 +919,18 @@ internal static class DictionaryOwnerFile
             w.Line("ref byte first = ref " + memory + ".As<TStorage, byte>(ref " + marshal + ".GetNotNullArrayReference(storage));");
             w.Line("long offset = " + memory + ".ByteOffset(ref input, ref first);");
             w.Line("return offset < bytes && offset > -(long)storage.Length * " + memory + ".SizeOf<TStorage>();");
+            w.Close();
+        }
+
+        // A declined fused read leaves empty buckets and the original, fully checked source for FillRawEntries.
+        void EmitRawPopulation(string view, string input, string byteCount, string publish)
+        {
+            const string marshal = "global::LuminPack.Code.LuminPackMarshal";
+            w.Line("if (" + marshal + ".TryPopulateRawDictionary(" + marshal + ".CreateReadOnlySpan(ref " + input +
+                ", " + byteCount + "), " + view + ", length))");
+            w.Open();
+            w.Line(publish);
+            w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
 

@@ -845,7 +845,14 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
             named.TypeArguments.All(argument => argument.IsUnmanagedType && argument.SpecialType != SpecialType.System_Boolean) &&
             FormatterConcurrentTraits.HasRawDictionaryExpansion(compilation))
+        {
             result.Add("ExpandDenseRawPairs");
+            if (named.TypeArguments[0].SpecialType is (SpecialType.System_Byte or SpecialType.System_SByte or
+                    SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
+                    SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64) &&
+                FormatterConcurrentTraits.HasRawDictionaryExpansion(compilation, "TryPopulateRawDictionary"))
+                result.Add("PopulateRawDictionary");
+        }
         if (definition is "System.Collections.ObjectModel.ReadOnlyDictionary" or "System.Collections.Generic.IDictionary" or
             "System.Collections.Generic.IReadOnlyDictionary" && modern && !unity &&
             FormatterConcurrentTraits.HasReadOnlyDictionaryRefill(compilation))

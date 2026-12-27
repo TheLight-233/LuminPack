@@ -229,7 +229,7 @@ internal static class SerializerStableStringDictionaryRegression
             [CSharpSyntaxTree.ParseText(source, parse, "MixedDictionary.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "WriteReservedUtf16Record", "" })
+        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "WriteReservedUtf16Record", "TryPopulateRawDictionary", "" })
         {
             var input = omitted.Length == 0 ? compilation : compilation.ReplaceReference(original,
                 MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, omitted)));
@@ -242,17 +242,21 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool dense = omitted != "TryGetDenseDictionaryView";
+            bool fullWindow = omitted is "" or "TryPopulateRawDictionary";
+            if (generated.Contains(".TryPopulateRawDictionary(", StringComparison.Ordinal) != (omitted != "TryPopulateRawDictionary") ||
+                !generated.Contains(".TryExpandDenseRawPairs(", StringComparison.Ordinal))
+                throw new InvalidOperationException("A raw dictionary lost its optional bucket builder or its expansion fallback.");
             if (generated.Contains("slotView._comparer is null", StringComparison.Ordinal) != dense ||
                 generated.Contains("ReadOtherSlots(ref reader, destination, count, matched)", StringComparison.Ordinal) != dense ||
                 !generated.Contains("ReferenceEquals(value.Comparer", StringComparison.Ordinal))
                 throw new InvalidOperationException("The raw slot prefix lost its comparer or layout guard after hiding " + omitted + ".");
-            if (generated.Contains("WriteTextTail<TLuminProfile>(ref writer, ref cursor,", StringComparison.Ordinal) != (omitted.Length == 0) ||
-                generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
-                generated.Contains("width += LuminPackWriter.WriteReservedUtf16Record(", StringComparison.Ordinal) != (omitted.Length == 0) ||
+            if (generated.Contains("WriteTextTail<TLuminProfile>(ref writer, ref cursor,", StringComparison.Ordinal) != fullWindow ||
+                generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != fullWindow ||
+                generated.Contains("width += LuminPackWriter.WriteReservedUtf16Record(", StringComparison.Ordinal) != fullWindow ||
                 generated.Contains("ReadDenseValues<TLuminProfile>(ref operationState, view, items, count)", StringComparison.Ordinal) !=
                     (omitted != "TryGetDenseDictionaryView") ||
                 generated.Contains("TryWriteDense(ref operationState, dictionary)", StringComparison.Ordinal) !=
-                    (omitted is "" or "WriteReservedUtf16Record") ||
+                    (fullWindow || omitted == "WriteReservedUtf16Record") ||
                 !generated.Contains("WriteKnown(ref operationState,", StringComparison.Ordinal) ||
                 !generated.Contains("WriteInterface(ref operationState,", StringComparison.Ordinal))
                 throw new InvalidOperationException("A mixed interface writer lost its layout or cursor gate after hiding " + omitted + ".");

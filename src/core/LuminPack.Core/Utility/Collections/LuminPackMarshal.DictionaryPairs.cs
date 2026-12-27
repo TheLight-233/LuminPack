@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using LuminPack.Core;
 using System.Runtime.CompilerServices;
@@ -119,6 +120,154 @@ public static partial class LuminPackMarshal
         else
             LuminPackMarshal.CopyBlockUnaligned(ref target, ref source, sizeof(ulong));
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Reads fixed raw pairs and links the entries of a verified empty default dictionary in wire order.</summary>
+    /// <typeparam name="TKey">The raw key type. Only built-in integers qualify.</typeparam>
+    /// <typeparam name="TValue">The raw value type.</typeparam>
+    /// <param name="payload">The complete checked block starting with the first key.</param>
+    /// <param name="view">The fresh or prepared empty dictionary with cleared buckets.</param>
+    /// <param name="count">The positive number of pairs.</param>
+    /// <returns>Whether all entries were linked and published. On rejection the original fill and replay path remains available.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryPopulateRawDictionary<TKey, TValue>(scoped ReadOnlySpan<byte> payload, DictionaryView<TKey, TValue> view, int count)
+        where TKey : unmanaged where TValue : unmanaged
+    {
+        if (typeof(TKey) != typeof(int) && typeof(TKey) != typeof(uint) && typeof(TKey) != typeof(long) && typeof(TKey) != typeof(ulong) &&
+            typeof(TKey) != typeof(short) && typeof(TKey) != typeof(ushort) && typeof(TKey) != typeof(byte) && typeof(TKey) != typeof(sbyte))
+            return false;
+        return typeof(TValue) != typeof(bool) && Unsafe.SizeOf<TValue>() <= 16 && CanPopulateDictionaryEntries<TKey, TValue>() &&
+            !UsesLegacyHashTableFreeEntryEncoding && LuminCollectionLayouts.DictionaryLayout.FastMod >= 0 && PopulateIntegerPairs(payload, view, count);
+    }
+
+    /// <summary>Links four raw pairs at a time and checks every nonempty chain before publishing the dictionary.</summary>
+    /// <typeparam name="TKey">A primitive integer whose default hash and equality have no callbacks.</typeparam>
+    /// <typeparam name="TValue">The reference-free value from the raw pair.</typeparam>
+    /// <param name="payload">A bounded span containing the input pairs.</param>
+    /// <param name="view">The verified 64-bit dictionary view.</param>
+    /// <param name="count">The number of pairs to link.</param>
+    /// <returns>Whether the complete dictionary could be published.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool PopulateIntegerPairs<TKey, TValue>(scoped ReadOnlySpan<byte> payload, DictionaryView<TKey, TValue> view, int count)
+        where TKey : unmanaged where TValue : unmanaged
+    {
+        int keyWidth = Unsafe.SizeOf<TKey>();
+        int stride = keyWidth + Unsafe.SizeOf<TValue>();
+        long bytes = (long)count * stride;
+        var entries = view._entries;
+        var buckets = view._buckets;
+        if (count <= 0 || bytes > payload.Length || entries is null || count > entries.Length ||
+            buckets is null || buckets.Length != entries.Length || view._count != 0 || view._freeCount != 0 ||
+            view._comparer is not null && !ReferenceEquals(view._comparer, EqualityComparer<TKey>.Default))
+            return false;
+        ref byte source = ref MemoryMarshal.GetReference(payload);
+        ref var first = ref GetNotNullArrayReference(entries);
+        ref int heads = ref GetNotNullArrayReference(buckets);
+
+        // The wire source may refer to a reusable dictionary's own storage. Compare byte offsets only
+        // for overlap and keep all subsequent accesses on managed references.
+        long entryOffset = Unsafe.ByteOffset(ref source, ref Unsafe.As<DictionaryView<TKey, TValue>.Entry, byte>(ref first));
+        long bucketOffset = Unsafe.ByteOffset(ref source, ref Unsafe.As<int, byte>(ref heads));
+        if (entryOffset < bytes && entryOffset > -(long)count * Unsafe.SizeOf<DictionaryView<TKey, TValue>.Entry>() ||
+            bucketOffset < bytes && bucketOffset > -(long)buckets.Length * sizeof(int))
+            return false;
+
+        uint width = (uint)buckets.Length;
+        ulong multiplier = view._fastModMultiplier;
+        int i = 0;
+        ref byte input = ref source;
+        while (i <= count - 4)
+        {
+            TKey a = LuminPackReader.Read<TKey>(ref input);
+            TKey b = LuminPackReader.Read<TKey>(ref Unsafe.Add(ref input, stride));
+            TKey c = LuminPackReader.Read<TKey>(ref Unsafe.Add(ref input, stride * 2));
+            TKey d = LuminPackReader.Read<TKey>(ref Unsafe.Add(ref input, stride * 3));
+            uint ha = unchecked((uint)a.GetHashCode());
+            uint hb = unchecked((uint)b.GetHashCode());
+            uint hc = unchecked((uint)c.GetHashCode());
+            uint hd = unchecked((uint)d.GetHashCode());
+            ref int one = ref Unsafe.Add(ref heads, (nint)FastMod(ha, width, multiplier));
+            ref int two = ref Unsafe.Add(ref heads, (nint)FastMod(hb, width, multiplier));
+            ref int three = ref Unsafe.Add(ref heads, (nint)FastMod(hc, width, multiplier));
+            ref int four = ref Unsafe.Add(ref heads, (nint)FastMod(hd, width, multiplier));
+
+            // Install in wire order. A later key in this group may share an earlier key's bucket.
+            int headA = one;
+            one = i + 1;
+            int headB = two;
+            two = i + 2;
+            int headC = three;
+            three = i + 3;
+            int headD = four;
+            four = i + 4;
+            ref var entry = ref Unsafe.Add(ref first, (nint)(uint)i);
+            Store(ref entry, a, ha, headA, ref Unsafe.Add(ref input, keyWidth));
+            Store(ref Unsafe.Add(ref entry, 1), b, hb, headB, ref Unsafe.Add(ref input, stride + keyWidth));
+            Store(ref Unsafe.Add(ref entry, 2), c, hc, headC, ref Unsafe.Add(ref input, stride * 2 + keyWidth));
+            Store(ref Unsafe.Add(ref entry, 3), d, hd, headD, ref Unsafe.Add(ref input, stride * 3 + keyWidth));
+            if ((headA | headB | headC | headD) != 0 &&
+                (!Unique(ref first, i, headA, a) || !Unique(ref first, i + 1, headB, b) ||
+                 !Unique(ref first, i + 2, headC, c) || !Unique(ref first, i + 3, headD, d)))
+                goto rejected;
+            i += 4;
+            if (i < count)
+                input = ref Unsafe.Add(ref input, stride * 4);
+        }
+
+        while (i < count)
+        {
+            TKey key = LuminPackReader.Read<TKey>(ref input);
+            uint hash = unchecked((uint)key.GetHashCode());
+            ref int head = ref Unsafe.Add(ref heads, (nint)FastMod(hash, width, multiplier));
+            if (!Unique(ref first, i, head, key))
+                goto rejected;
+            Store(ref Unsafe.Add(ref first, (nint)(uint)i), key, hash, head, ref Unsafe.Add(ref input, keyWidth));
+            head = ++i;
+            if (i < count)
+                input = ref Unsafe.Add(ref input, stride);
+        }
+
+        view._count = count;
+        view._version = count;
+        return true;
+
+    rejected:
+        // No count or version has been published. Restore the cleared buckets for the original
+        // expansion, collision limit and public Add replay, which preserves exception behavior.
+        buckets.AsSpan().Clear();
+        return false;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool Unique(ref DictionaryView<TKey, TValue>.Entry start, int index, int head, TKey key)
+        {
+            if (head == 0)
+                return true;
+            int prior = head - 1;
+            int collisions = 0;
+            do
+            {
+                if ((uint)prior >= (uint)index || ++collisions > 100)
+                    return false;
+                ref var candidate = ref Unsafe.Add(ref start, (nint)(uint)prior);
+                if (EqualityComparer<TKey>.Default.Equals(key, candidate.Key))
+                    return false;
+                prior = candidate.Next;
+            }
+            while (prior >= 0);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void Store(ref DictionaryView<TKey, TValue>.Entry entry, TKey key, uint hash, int head, ref byte value)
+        {
+            entry.HashCode = hash;
+            entry.Next = head - 1;
+            entry.Key = key;
+            LuminPackReader.Read(ref value, out entry.Value);
+        }
+    }
+#endif
 
     /// <summary>Expands packed raw pairs into the already allocated, unpublished entries of a fresh dictionary.</summary>
     /// <typeparam name="TKey">The raw key type.</typeparam>

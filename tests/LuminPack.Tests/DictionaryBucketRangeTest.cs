@@ -1,5 +1,6 @@
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Code;
 using LuminPack.Core;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -125,6 +126,85 @@ public class DictionaryBucketRangeTest
         BitConverter.TryWriteBytes(payload.AsSpan(12), 1);
         BitConverter.TryWriteBytes(payload.AsSpan(16), 13);
         Assert.Throws<ArgumentException>(() => global::LuminPackUnitTest.ConcreteReads.Read<Dictionary<int, int>>(payload, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref Dictionary<int, int> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget)));
+    }
+
+    /// <summary>Checks group boundaries and distinct Int64 keys that collide on the entire default hash.</summary>
+    [Fact]
+    public void IntegerGroupsKeepEqualHashesDistinct()
+    {
+        for (int count = 1; count <= 13; count++)
+        {
+            var source = Enumerable.Range(0, count).ToDictionary(i => ((long)i << 32) | (uint)i, i => -i - 1);
+            var bytes = LuminPackSerializer.Serialize(source);
+            Dictionary<long, int> fresh = null!;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref fresh));
+            Assert.Equal(source.ToArray(), fresh.ToArray());
+
+            var target = new Dictionary<long, int>(count + 5) { [-1] = 0 };
+            Assert.True(target.Remove(-1));
+            var original = target;
+            var enumerator = target.GetEnumerator();
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            Assert.Same(original, target);
+            Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+            Assert.Equal(source.ToArray(), target.ToArray());
+            foreach (var pair in source)
+            {
+                Assert.Equal(pair.Value, fresh[pair.Key]);
+                Assert.Equal(pair.Value, target[pair.Key]);
+            }
+        }
+    }
+
+    /// <summary>Checks duplicates within a group, across groups and in the tail before replaying the public Add prefix.</summary>
+    [Fact]
+    public void IntegerGroupDuplicatesReplayOnlyValidPairs()
+    {
+        const int count = 11;
+        var source = Enumerable.Range(0, count).ToDictionary(i => i - 5, i => -i);
+        for (int duplicate = 1; duplicate < count; duplicate++)
+        {
+            var bytes = LuminPackSerializer.Serialize(source);
+            bytes.AsSpan(sizeof(int), sizeof(int)).CopyTo(bytes.AsSpan(sizeof(int) + duplicate * 2 * sizeof(int)));
+            Dictionary<int, int> fresh = null!;
+            Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref fresh));
+            Assert.Null(fresh);
+
+            var original = new Dictionary<int, int>(count + 1);
+            var target = original;
+            Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref target));
+            Assert.Same(original, target);
+            Assert.Equal(source.Take(duplicate).ToArray(), target.ToArray());
+        }
+    }
+
+    /// <summary>Rejects short blocks, overlap with either array and custom hashing without touching empty storage.</summary>
+    [Fact]
+    public void IntegerPairBuilderChecksItsInputAndDestination()
+    {
+        var target = new Dictionary<int, int>(32);
+        if (!LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+            return;
+        const int count = 4;
+        var wire = LuminPackSerializer.Serialize(Enumerable.Range(0, count).ToDictionary(i => i - 2, i => i * 17));
+        var payload = wire.AsSpan(sizeof(int));
+        var entries = MemoryMarshal.AsBytes(view._entries.AsSpan());
+        var buckets = MemoryMarshal.AsBytes(view._buckets.AsSpan());
+        Assert.False(LuminPackMarshal.TryPopulateRawDictionary(payload[..^1], view, count));
+        Assert.False(LuminPackMarshal.TryPopulateRawDictionary(entries.Slice(3, payload.Length), view, count));
+        Assert.False(LuminPackMarshal.TryPopulateRawDictionary(buckets.Slice(1, payload.Length), view, count));
+        Assert.False(entries.ContainsAnyExcept((byte)0));
+        Assert.False(buckets.ContainsAnyExcept((byte)0));
+        Assert.Empty(target);
+
+        var custom = new Dictionary<int, int>(count, EqualityComparer<int>.Create((x, y) => x == y, x => ~x));
+        Assert.False(LuminPackMarshal.TryPopulateRawDictionary(payload, LuminPackMarshal.GetDictionaryView(custom), count));
+        Assert.Empty(custom);
+
+        Assert.True(LuminPackMarshal.TryPopulateRawDictionary(payload, view, count));
+        Assert.False(LuminPackMarshal.TryPopulateRawDictionary(payload, view, count));
+        for (int i = 0; i < count; i++)
+            Assert.Equal(i * 17, target[i - 2]);
     }
 
     /// <summary>Checks that rejecting a bucket rebuild replays distinct colliding pairs in an existing empty dictionary.</summary>

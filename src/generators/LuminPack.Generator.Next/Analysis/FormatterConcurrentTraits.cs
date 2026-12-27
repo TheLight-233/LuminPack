@@ -449,8 +449,9 @@ internal static class FormatterConcurrentTraits
 
     /// <summary>Checks the expansion helper that consumes a validated byte span and a fresh dictionary view.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
-    /// <returns>Whether generated code can call the expansion before the bucket builder.</returns>
-    internal static bool HasRawDictionaryExpansion(Compilation compilation)
+    /// <param name="operation">The optional raw pair reader to match.</param>
+    /// <returns>Whether the validated pair block and empty view can be passed to this operation.</returns>
+    internal static bool HasRawDictionaryExpansion(Compilation compilation, string operation = "TryExpandDenseRawPairs")
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
@@ -459,7 +460,7 @@ internal static class FormatterConcurrentTraits
             view is not { IsValueType: true, DeclaredAccessibility: Accessibility.Public })
             return false;
         var bytes = span.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
-        return owner.GetMembers("TryExpandDenseRawPairs").OfType<IMethodSymbol>().Any(method =>
+        return owner.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
             method.TypeParameters.All(parameter => parameter.HasUnmanagedTypeConstraint) &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.Length == 3 &&
