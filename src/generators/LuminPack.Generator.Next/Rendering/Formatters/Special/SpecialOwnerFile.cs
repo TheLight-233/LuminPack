@@ -22,15 +22,21 @@ internal readonly struct SpecialOwnerContext
     /// <summary>The JSON reader alias.</summary>
     internal readonly string JsonReader;
 
+    /// <summary>Whether the reader can select generated pair and tuple fields directly.</summary>
+    internal readonly bool NamedJsonFields;
+
     /// <summary>Captures the current aliases.</summary>
     /// <param name="profile">The compiled serialization profile or its generated type name.</param>
     /// <param name="jsonWriter">The JSON writer supplied to <c>SpecialOwnerContext</c>.</param>
     /// <param name="jsonReader">The JSON reader supplied to <c>SpecialOwnerContext</c>.</param>
     /// <param name="contract">The contract supplied to <c>SpecialOwnerContext</c>.</param>
-    internal SpecialOwnerContext(string profile, string jsonWriter, string jsonReader, FormatterModel? contract = null)
+    /// <param name="namedJsonFields">Whether this owner can emit fixed field heads.</param>
+    internal SpecialOwnerContext(string profile, string jsonWriter, string jsonReader, FormatterModel? contract = null,
+        bool namedJsonFields = false)
     {
         _contract = contract;
         JsonReader = jsonReader;
+        NamedJsonFields = namedJsonFields;
         JsonWriter = jsonWriter;
         Profile = profile;
     }
@@ -274,7 +280,8 @@ internal static class SpecialOwnerFile
                     w.Line("    scoped ref " + typeName + " value)");
                     w.Line("    where TLuminProfile : struct, " + options);
                     w.Open();
-                    jsonRead(w, new SpecialOwnerContext("TLuminProfile", jsonWriter, jsonReader, set.FindFormatter(typeName)));
+                    jsonRead(w, new SpecialOwnerContext("TLuminProfile", jsonWriter, jsonReader, set.FindFormatter(typeName),
+                        set.Options?.NamedJsonFields == true));
                     w.Close();
                     w.Blank();
                     break;

@@ -788,8 +788,9 @@ internal static class FormatterRuntimeTraits
 
     /// <summary>Checks the two complete generated property literals and the reader's profile contract.</summary>
     /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
-    /// <returns>Whether a generated case may select the next adjacent field directly.</returns>
-    internal static bool HasFollowingJsonProperty(Compilation compilation)
+    /// <param name="operation">The generated field or adjacent property selector.</param>
+    /// <returns>Whether a generated case may select the matched field directly.</returns>
+    internal static bool HasJsonPropertyHead(Compilation compilation, string operation)
     {
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
@@ -798,7 +799,7 @@ internal static class FormatterRuntimeTraits
             return false;
         var utf8 = span.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
         var utf16 = span.Construct(compilation.GetSpecialType(SpecialType.System_Char));
-        return reader.GetMembers("TryReadFollowingProperty").OfType<IMethodSymbol>().Any(method =>
+        return reader.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&

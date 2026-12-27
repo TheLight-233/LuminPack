@@ -53,6 +53,9 @@ internal sealed partial class PairedDictionaryContext
     /// <returns>Whether the input satisfies the supports check.</returns>
     internal bool Supports(string capability) => _set.FindFormatter(Dictionary)?.Supports(capability) == true;
 
+    /// <summary>Whether the compiled JSON reader supports fixed pair field heads.</summary>
+    internal bool NamedJsonFields => _set.Options?.NamedJsonFields == true;
+
     /// <summary>Whether the binary entry traversal requests full optimization on the first call.</summary>
     internal bool OptimizeBinaryTraversal => _set.OptimizedRoots && (_checkedUnion != null || _nativeEntries ||
         !BinaryTraversalTiering.PreferPgo(Key, _contract is { Arguments.Length: 2 } ? _contract.Arguments[0] : null,
@@ -1524,7 +1527,7 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Close();
                     }
                     DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, store, seedValue, match,
-                        keyName: spec.KeyMember, valueName: spec.ValueMember);
+                        keyName: spec.KeyMember, valueName: spec.ValueMember, ordered: !propertyKeys && context.NamedJsonFields);
                     if (propertyKeys)
                         w.Close();
                     spec.JsonAfter?.Invoke(context);

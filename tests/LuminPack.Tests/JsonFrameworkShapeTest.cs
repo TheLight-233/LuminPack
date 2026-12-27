@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using LuminPack;
+using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
 using StrictUtf8 = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackUtf8LengthOptions, LuminPack.Option.LuminPackGeneralFormat, LuminPack.Option.LuminPackDefaultDepth, LuminPack.Option.LuminPackStrictJson>;
@@ -53,6 +54,88 @@ public sealed class JsonFrameworkShapeTest
         Assert.Equal(42, element);
         Assert.Equal(long.MinValue, rank);
     }
+
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Combines direct and escaped field names, unknown members and later replacements in one object.</summary>
+    [Fact]
+    public void NamedFieldMatchesRetainTheOriginalDispatch()
+    {
+        Check<TestUtf8Length>(Encoding.UTF8);
+        Check<TestUtf16Length>(Encoding.Unicode);
+        Check<TestStrictUtf8Length>(Encoding.UTF8);
+        Check<TestStrictUtf16Length>(Encoding.Unicode);
+
+        static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            const string names = """{"Item1":3,"Item2":"first","extra":[false],"Item\u0033":true,"Item2":"last"}""";
+            var tuple = LuminPackSerializer.DeserializeJson<(int, string, bool), TOptions>(encoding.GetBytes(names));
+            Assert.Equal((3, "last", true), tuple);
+
+            const string members = """{"Key":-13,"Value":null,"Key":9}""";
+            var pair = LuminPackSerializer.DeserializeJson<KeyValuePair<int, string?>, TOptions>(encoding.GetBytes(members));
+            Assert.Equal(9, pair.Key);
+            Assert.Null(pair.Value);
+
+            const string items = """[{"Element":"abc","Priority":3},{"Priority":7,"Elem\u0065nt":"alt"},{"Element":"xyz","Priority":1}]""";
+            var queue = LuminPackSerializer.DeserializeJson<PriorityQueue<string, int>, TOptions>(encoding.GetBytes(items));
+            Assert.Equal("xyz", queue.Dequeue());
+            Assert.Equal("abc", queue.Dequeue());
+            Assert.Equal("alt", queue.Dequeue());
+        }
+    }
+
+    /// <summary>Checks that every truncated field head leaves both the strict reader and the token state intact.</summary>
+    [Fact]
+    public void PartialFieldHeadsCannotCommitASeparator()
+    {
+        Check<TestStrictUtf8Length>(Encoding.UTF8);
+        Check<TestStrictUtf16Length>(Encoding.Unicode);
+
+        static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            byte[] bytes = encoding.GetBytes("{\"Key\":7,\"Value\":1");
+            int step = encoding.GetByteCount("{");
+            for (int length = step; length <= bytes.Length; length++)
+            {
+                ReadOnlySpan<byte> input = bytes.AsSpan(0, length);
+                var reader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
+                try
+                {
+                    Assert.True(reader.Read<TOptions>());
+                    int position = reader.Position;
+                    byte grammar = reader.GrammarState;
+                    bool first = reader.TryReadNamedField<TOptions>("\"Key\":"u8, "\"Key\":");
+                    Assert.Equal(length >= 8 * step, first);
+                    if (!first)
+                    {
+                        Assert.Equal(position, reader.Position);
+                        Assert.Equal(grammar, reader.GrammarState);
+                        Assert.Equal(LuminPackJsonReader.JsonTokenType.ObjectStart, reader.CurrentTokenType);
+                        continue;
+                    }
+                    if (length < 9 * step)
+                        continue;
+                    Assert.Equal(7, reader.Read<int, TOptions>());
+                    position = reader.Position;
+                    grammar = reader.GrammarState;
+                    var token = reader.CurrentTokenType;
+                    bool second = reader.TryReadNamedField<TOptions>(",\"Value\":"u8, ",\"Value\":");
+                    Assert.Equal(length == bytes.Length, second);
+                    if (!second)
+                    {
+                        Assert.Equal(position, reader.Position);
+                        Assert.Equal(grammar, reader.GrammarState);
+                        Assert.Equal(token, reader.CurrentTokenType);
+                    }
+                }
+                finally
+                {
+                    reader.OptionState.Reset();
+                }
+            }
+        }
+    }
+#endif
 
     /// <summary>Verifies rectangular shape inference, empty axes and ragged input rejection.</summary>
     [Fact]

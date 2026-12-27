@@ -412,7 +412,8 @@ internal static class ClosedGenericOwnerFile
                 w.Line(FormatterElementEmitter.Owner(set, model.Arguments[0]) + ".Read<TLuminProfile>(ref reader, ref item0);");
             else
                 JsonNamedFields.Read(w, c.JsonReader, names, i =>
-                    w.Line(FormatterElementEmitter.Owner(set, model.Arguments[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");"));
+                    w.Line(FormatterElementEmitter.Owner(set, model.Arguments[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");"),
+                    ordered: c.NamedJsonFields);
 
             Assign(w);
         }

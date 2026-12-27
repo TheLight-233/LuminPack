@@ -11,6 +11,45 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
+    /// <summary>Matches a complete generated framework field head and selects its value without decoding the name.</summary>
+    /// <typeparam name="TOptions">The fixed document profile.</typeparam>
+    /// <param name="utf8Head">A quoted UTF-8 field name and colon, including the comma on later fields.</param>
+    /// <param name="utf16Head">The corresponding generated UTF-16 literal.</param>
+    /// <returns>True with a selected value, or false with the original cursor and grammar state.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadNamedField<TOptions>(ReadOnlySpan<byte> utf8Head, ReadOnlySpan<char> utf16Head)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (!LuminPackMarshal.ConstantStringProfile<TOptions>() && !IsBuiltInStrictJson<TOptions>())
+            return false;
+        int step = default(TOptions).JsonByteCount(1);
+        bool utf8 = step == 1;
+        ReadOnlySpan<byte> head = utf8 ? utf8Head : MemoryMarshal.AsBytes(utf16Head);
+        long remaining = (long)Remaining;
+        if (head.Length < 3 * step || (ulong)remaining > (uint)Buffer.Length || remaining - head.Length < step ||
+            !MemoryMarshal.CreateReadOnlySpan(ref Current, head.Length).SequenceEqual(head))
+            return false;
+
+        // A truncated or malformed value must still go through the original name and colon transitions.
+        if (!IsCompactValueHead((char)LoadPlainNumberCodeUnit(ref Current, head.Length, step)))
+            return false;
+        bool first = utf8 ? utf8Head[0] == '"' : utf16Head[0] == '"';
+        if (first && CurrentTokenType != JsonTokenType.ObjectStart)
+            return false;
+        if (utf8 ? utf8Head[^1] != ':' || utf8Head[^2] != '"' || !first && (utf8Head[0] != ',' || utf8Head[1] != '"')
+                 : utf16Head[^1] != ':' || utf16Head[^2] != '"' || !first && (utf16Head[0] != ',' || utf16Head[1] != '"'))
+            return false;
+        if (default(TOptions).TracksJsonGrammar())
+        {
+            if (Depth <= 0 || !IsCurrentContainerObject() || (first ? !IsNameState(GrammarState) : GrammarState != JsonStateAfterValue))
+                return false;
+            GrammarState = JsonStateValue;
+        }
+        CompleteValue();
+        return SelectPropertyValue<TOptions>(Position + head.Length);
+    }
+
     /// <summary>Reads a selected canonical integer property without allocating its string representation.</summary>
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
     /// <typeparam name="TKey">The exact fixed-width integer key type.</typeparam>

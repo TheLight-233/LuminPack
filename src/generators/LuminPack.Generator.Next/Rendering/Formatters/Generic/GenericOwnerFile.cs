@@ -174,7 +174,7 @@ internal static class GenericOwnerFile
         w.Line(Declare(args[0], "key"));
         w.Line(Declare(args[1], "itemValue"));
         JsonNamedFields.Read(w, c.JsonReader, new[] { "Key", "Value" }, i =>
-            w.Line(Owner(extension, args[i]) + ".Read<TLuminProfile>(ref reader, ref " + (i == 0 ? "key" : "itemValue") + ");"));
+            w.Line(Owner(extension, args[i]) + ".Read<TLuminProfile>(ref reader, ref " + (i == 0 ? "key" : "itemValue") + ");"), ordered: c.NamedJsonFields);
         w.Line("value = new " + declared + "(key" + (args[0] == "string" ? "!" : "") + ", itemValue" + (args[1] == "string" ? "!" : "") + ");");
     }
 
@@ -431,7 +431,7 @@ internal static class GenericOwnerFile
         for (int index = 0; index < args.Length; index++)
             w.Line(Declare(args[index], "item" + index));
         JsonNamedFields.Read(w, c.JsonReader, Enumerable.Range(0, args.Length).Select(ItemName).ToArray(), i =>
-            w.Line(Owner(extension, args[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");"));
+            w.Line(Owner(extension, args[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");"), ordered: c.NamedJsonFields);
         w.Line("value = new " + declared + "(" + Items(args) + ");");
     }
 }

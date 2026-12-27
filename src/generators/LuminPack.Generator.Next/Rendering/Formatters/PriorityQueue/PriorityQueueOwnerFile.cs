@@ -213,7 +213,7 @@ internal static class PriorityQueueOwnerFile
         w.Line("bool seed = true;");
         DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, "refill.Enqueue(key!, itemValue);",
             beforeStore: output => output.Line("if (value.Count == 0) seed = global::System.Object.ReferenceEquals(key, refill.Next);"),
-            seedKey: "if (seed) key = refill.Next!;", keyName: "Element", valueName: "Priority");
+            seedKey: "if (seed) key = refill.Next!;", keyName: "Element", valueName: "Priority", ordered: c.NamedJsonFields);
         w.Close();
         w.Line("finally");
         w.Open();

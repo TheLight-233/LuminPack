@@ -12,17 +12,35 @@ internal static class JsonNamedFields
     /// <param name="reader">The JSON reader type.</param>
     /// <param name="names">The required ASCII names in constructor order.</param>
     /// <param name="read">Emits one member read at the selected value token.</param>
-    internal static void Read(CodeWriter w, string reader, string[] names, Action<int> read)
+    /// <param name="ordered">Whether a complete generated field head can select the next value directly.</param>
+    internal static void Read(CodeWriter w, string reader, string[] names, Action<int> read, bool ordered = false)
     {
         const string error = "global::LuminPack.Code.LuminPackExceptionHelper.ThrowFormatException";
         string token = reader + ".JsonTokenType.";
         w.Line("if (reader.CurrentTokenType != " + token + "ObjectStart) " + error + "(\"Expected a JSON object.\");");
         w.Line("int fields = 0;");
-        w.Line("while (reader.Read<TLuminProfile>())");
+        w.Line(ordered ? "while (true)" : "while (reader.Read<TLuminProfile>())");
         w.Open();
+        if (ordered)
+        {
+            w.Line("int field;");
+            for (int i = 0; i < names.Length; i++)
+            {
+                int bit = 1 << i;
+                string head = Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(
+                    (i == 0 ? "" : ",") + "\"" + names[i] + "\":", quote: true);
+                w.Line((i == 0 ? "if" : "else if") + " (fields == " + (bit - 1) +
+                    " && reader.TryReadNamedField<TLuminProfile>(" + head + "u8, " + head + "))");
+                w.Indented(() => w.Line("field = " + bit + ";"));
+            }
+            w.Line("else");
+            w.Open();
+            w.Line("if (!reader.Read<TLuminProfile>()) break;");
+        }
         w.Line("if (reader.CurrentTokenType == " + token + "ObjectEnd) break;");
         w.Line("if (reader.CurrentTokenType != " + token + "String) " + error + "(\"Expected a property name.\");");
-        w.Line("int field;");
+        if (!ordered)
+            w.Line("int field;");
         w.Line("if (default(TLuminProfile).JsonByteCount(1) == 1)");
         Match("Utf8");
         w.Line("else");
@@ -30,6 +48,8 @@ internal static class JsonNamedFields
         w.Line("reader.CompleteValue();");
         w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType is " + token + "ObjectEnd or " + token + "ArrayEnd)");
         w.Indented(() => w.Line(error + "(\"Expected a property value.\");"));
+        if (ordered)
+            w.Close();
         w.Line("switch (field)");
         w.Open();
         for (int i = 0; i < names.Length; ++i)
