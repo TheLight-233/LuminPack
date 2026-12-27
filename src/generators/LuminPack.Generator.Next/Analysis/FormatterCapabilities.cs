@@ -342,7 +342,8 @@ internal static class FormatterCapabilities
         {
             string concrete = named.Name.StartsWith("IImmutable", StringComparison.Ordinal) ? named.Name.Substring(1) : named.Name;
             if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
-                concrete is "ImmutableList" or "ImmutableStack" or "ImmutableQueue")
+                concrete is "ImmutableList" or "ImmutableStack" or "ImmutableQueue" or
+                    "ImmutableHashSet" or "ImmutableSet" or "ImmutableSortedSet")
             {
                 if (FormatterRuntimeTraits.HasJsonStringLiteral(compilation))
                     result.Add("ReadJsonStringLiteral");

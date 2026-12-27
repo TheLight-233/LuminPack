@@ -938,6 +938,9 @@ public static partial class LuminTreeStorage
     /// <returns>The completed set, or null to continue with the ordinary builder.</returns>
     public static ImmutableSortedSet<string>? CreateOrderedSetIfSupported(string[] items, int count)
     {
+        if (count == 1 && items.Length > 0 && items[0] is not null &&
+            ImmutableSortedSetLayout<string>.Available && BclTrees.ImmutableSortedSet<string>.Available)
+            return BclTrees.ImmutableSortedSet<string>.Single(items[0]);
         if (!CanLinkOrderedSet(items, count) || items[0] is null)
             return null;
         var culture = System.Globalization.CultureInfo.CurrentCulture;

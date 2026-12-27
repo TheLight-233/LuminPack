@@ -200,8 +200,12 @@ internal static partial class ImmutableInterfaceOwnerFile
         string clear = staging ? "count" : "global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + c.Scalar + ">()";
         bool guardedCulture = sorted && c.Text;
         bool textRun = linear && staging && CanSeedText(c, family);
+        bool textSet = !linear && c.Text && staging && c.Supports("MatchJsonSpan") && c.Supports("ReadJsonTextSuffix") &&
+            c.Supports(sorted ? "CopyImmutableSortedTree" : "CopyImmutableHashTree");
         string weak = "LuminImmutableCandidate<" + concrete + ">.Last";
-        if (textRun)
+        if (textSet)
+            clear = "global::System.Math.Max(initialized, count)";
+        if (textRun || textSet)
         {
             BeginJsonText(c, family, concrete, weak);
             if (family == "ImmutableList")
@@ -211,7 +215,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         {
             // A custom profile or culture can run user code while the builder compares successive strings.
             const string culture = "global::System.Globalization.CultureInfo";
-            w.Line("if (global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>() &&");
+            w.Line(textSet ? "if (track &&" : "if (global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>() &&");
             w.Line("    " + culture + ".CurrentCulture.GetType() == typeof(" + culture + "))");
             w.Open();
         }
@@ -221,7 +225,9 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("ref var first = ref " + c.Memory + ".NullRef<" + c.Scalar + ">();");
         w.Line("try");
         w.Open();
-        if (textRun)
+        if (textSet)
+            BeginJsonSetLoop(c, reader, owner, pool);
+        else if (textRun)
             BeginJsonTextLoop(c, family, reader, owner, pool);
         else
         {
@@ -256,7 +262,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Close();
         w.Line(c.Memory + ".Add(ref first, (nint)(uint)count++) = item;");
         w.Close();
-        if (!textRun)
+        if (!textRun && !textSet)
         {
             w.Line("while (reader.Read<TLuminProfile>());");
             w.Close();
@@ -266,12 +272,16 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("value = " + concrete + ".Empty;");
         w.Line("return;");
         w.Close();
+        if (textSet)
+            FinishJsonSet(w, reader, sorted);
         if (sorted)
         {
             w.Line("var ordered = global::LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported<" + c.Scalar + ">(items!, count);");
             w.Line("if (ordered is not null)");
             w.Open();
             w.Line("value = ordered;");
+            if (textSet)
+                w.Line("if (remember) " + weak + ".SetTarget(ordered);");
             w.Line("return;");
             w.Close();
             ImmutableBuilderLifetime.Begin(w, "SortedSet", c.Scalar, c.Supports("ImmutableBuilder"), "sortedBuilder");
@@ -303,6 +313,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         }
         else
             w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateFrameworkImmutableHashSet(items!, count);");
+        if (textSet)
+            w.Line("if (remember) " + weak + ".SetTarget((" + concrete + ")value);");
         w.Close();
         w.Line("finally");
         w.Open();

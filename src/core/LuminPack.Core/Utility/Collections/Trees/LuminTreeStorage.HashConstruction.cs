@@ -93,11 +93,35 @@ public static partial class LuminTreeStorage
         }
 #endif
         if (count == 1)
+        {
+#if NET10_0_OR_GREATER
+            if (typeof(T) == typeof(string) && ImmutableHashSetLayout<string>.Available && GroupedHashLayout.Available &&
+                ImmutableHashSetConstructors<string>.Wrap is { } single && ImmutableHashSetConstructorLayout.Available &&
+                ImmutableHashSetLayout<string>.Hash.Tree.HasFactory)
+                return (ImmutableHashSet<T>)(object)BuildStringSingleton((string?)(object?)items[0], single);
+#endif
             return ImmutableHashSet.Create(items[0]);
+        }
         if (ImmutableHashSetLayout<T>.Available && GroupedHashLayout.Available)
             return count == 2 ? BuildFrameworkHashPair(items[0], items[1]) : BuildFrameworkHash(items, count);
         return CreateImmutableHashSet(items, count);
     }
+
+#if NET10_0_OR_GREATER
+    /// <summary>Builds one string bucket with the validated frozen tree and its ordinary comparer.</summary>
+    /// <param name="value">The checked string or null element.</param>
+    /// <param name="wrap">The probed framework constructor for a completed tree.</param>
+    /// <returns>A singleton with no collision list entries.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ImmutableHashSet<string> BuildStringSingleton(string? value, ImmutableHashSetConstructors<string>.WrapTree wrap)
+    {
+        object empty = ImmutableHashSetConstructors<string>.EmptyTree!;
+        var node = InitializeHashNode(NodeAllocators.ImmutableHashSetNode<string>.New(),
+            ImmutableHashSetConstructors<string>.EmptyList!, in ImmutableHashSetLayout<string>.Hash,
+            value?.GetHashCode() ?? 0, value!, empty, empty, 1);
+        return wrap(node, ImmutableHashSetConstructors<string>.Comparer, 1);
+    }
+#endif
 
     /// <summary>Builds a framework-element pair without pooled element or ordering storage.</summary>
     /// <typeparam name="T">An element whose default hashing and equality have no user callbacks.</typeparam>
@@ -290,7 +314,10 @@ public static partial class LuminTreeStorage
         long[] keys = ArrayPool<long>.Shared.Rent(count);
         try
         {
-            if (TrySortHashes(items, count, keys))
+            bool distinct = typeof(T) == typeof(string)
+                ? TrySortStringHashes((string[])(object)items, count, keys)
+                : TrySortHashes(items, count, keys);
+            if (distinct)
                 return BuildDistinctHashSet(items, count, keys, preserveFirstHashCallback: false);
 
             return BuildGroupedHashSet(items, count, keys);
@@ -299,6 +326,18 @@ public static partial class LuminTreeStorage
         {
             ArrayPool<long>.Shared.Return(keys);
         }
+    }
+
+    /// <summary>Orders string elements by their default hash and original position.</summary>
+    /// <param name="items">The privately staged elements in input order.</param>
+    /// <param name="count">The number of completed elements.</param>
+    /// <param name="keys">An exclusive lease for indexed hashes.</param>
+    /// <returns>Whether all hashes were distinct.</returns>
+    private static bool TrySortStringHashes(string[] items, int count, long[] keys)
+    {
+        for (int i = 0; i < count; i++)
+            keys[i] = ((long)(items[i]?.GetHashCode() ?? 0) << 32) | (uint)i;
+        return SortDistinct(keys, count);
     }
 
     /// <summary>Compacts ordered collision groups while preserving the first value of each equality class.</summary>

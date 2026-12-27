@@ -17,6 +17,14 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("bool track = " + reader + ".CanStageCollection<TLuminProfile>(includeTokens: true)" + strict + ";");
         w.Line("var candidate = track ? value as " + concrete + " : null;");
         w.Line("if (track && value is null) " + weak + ".TryGetTarget(out candidate);");
+        if (family is "ImmutableHashSet" or "ImmutableSortedSet")
+        {
+            string comparer = family == "ImmutableHashSet" ? "EqualityComparer" : "Comparer";
+            w.Line("int initialized = 0, seeded = 0;");
+            w.Line("bool same = candidate is { Count: > 0 and <= 4096 } &&");
+            w.Indented(() => w.Line("global::System.Object.ReferenceEquals(candidate.KeyComparer, global::System.Collections.Generic." + comparer + "<string>.Default);"));
+            return;
+        }
         if (family == "ImmutableList")
         {
             w.Line("int seeded = 0;");
@@ -117,10 +125,68 @@ internal static partial class ImmutableInterfaceOwnerFile
         }
     }
 
+    /// <summary>Checks the previous set in enumeration order, then stages the first differing suffix.</summary>
+    /// <param name="c">The closed default-comparer set owner.</param>
+    /// <param name="reader">The JSON reader type.</param>
+    /// <param name="owner">The ordinary string formatter.</param>
+    /// <param name="pool">The staging owner for initialized references.</param>
+    private static void BeginJsonSetLoop(EnumerableOwnerContext c, string reader, string owner, string pool)
+    {
+        var w = c.W;
+        w.Line("if (same)");
+        w.Open();
+        w.Line("initialized = seeded = candidate!.Count;");
+        w.Line("items = " + pool + ".Rent(seeded);");
+        w.Line("capacity = items.Length;");
+        w.Line("first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items);");
+        w.Line("global::LuminPack.Utility.LuminTreeStorage.CopyTo(candidate, items);");
+        // Probe only the initial window. Repeated misses on escaped strings should not rescan the entire set.
+        w.Line("if (seeded > 4)");
+        w.Indented(() => w.Line("count = reader.ReadMatchingStringRun<TLuminProfile>(new global::System.ReadOnlySpan<string>(items, 0, seeded));"));
+        w.Close();
+        w.Line("while (true)");
+        w.Open();
+        w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd) break;");
+        w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd) continue;");
+        ReadJsonSuffix(w, "!same && count < capacity", list: true);
+        w.Line("string? prior = count < seeded ? items![count] : null;");
+        w.Line("string item = prior!;");
+        w.Line(owner + ".Read<TLuminProfile>(ref reader, ref item);");
+        w.Line("if (same && count < seeded && global::System.Object.ReferenceEquals(prior, item)) { count++; continue; }");
+        w.Line("same = false;");
+        // An unrelated first entry often means a different hash order. Keep the original clear boundary.
+        w.Line("if (count == 0) seeded = 0;");
+    }
+
+    /// <summary>Verifies the complete candidate and the current default ordering before sharing a set.</summary>
+    /// <param name="w">The writer after staging all input tokens.</param>
+    /// <param name="reader">The JSON reader type.</param>
+    /// <param name="sorted">Whether the set relies on the current culture.</param>
+    private static void FinishJsonSet(CodeWriter w, string reader, bool sorted)
+    {
+        w.Line("bool complete = reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd;");
+        w.Line("if (same && complete && count == seeded)");
+        w.Open();
+        if (sorted)
+        {
+            w.Line("var comparison = global::System.Globalization.CultureInfo.CurrentCulture.CompareInfo;");
+            w.Line("for (int i = 1; i < count; i++)");
+            w.Indented(() => w.Line("if (comparison.Compare(items![i - 1], items[i]) >= 0) { same = false; break; }"));
+            w.Line("if (same) { value = candidate!; return; }");
+        }
+        else
+        {
+            w.Line("value = candidate!;");
+            w.Line("return;");
+        }
+        w.Close();
+        w.Line("bool remember = track && complete && count <= 4096 && (value is null || count >= 16);");
+    }
+
     /// <summary>Decodes a changed sequence after a single edit or chain reuse is no longer possible.</summary>
     /// <param name="w">The source writer inside the selected token loop.</param>
     /// <param name="batch">The condition for a bounded run in the current staging lease.</param>
-    /// <param name="list">Whether the lease may still have initialized list slots.</param>
+    /// <param name="list">Whether the lease may still contain initialized slots.</param>
     private static void ReadJsonSuffix(CodeWriter w, string batch, bool list)
     {
         w.Line("if (" + batch + ")");

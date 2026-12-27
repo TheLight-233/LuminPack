@@ -48,11 +48,7 @@ public static partial class LuminTreeStorage
             items[0] = decoded!;
             if (seed && ReferenceEquals(decoded, prior))
                 return candidate;
-            object empty = ImmutableHashSetConstructors<string>.EmptyTree!;
-            var node = InitializeHashNode(NodeAllocators.ImmutableHashSetNode<string>.New(),
-                ImmutableHashSetConstructors<string>.EmptyList!, in offsets, decoded?.GetHashCode() ?? 0,
-                decoded!, empty, empty, 1);
-            return wrap(node, ImmutableHashSetConstructors<string>.Comparer, 1);
+            return BuildStringSingleton(decoded, wrap);
         }
 #endif
         var keys = LuminStaging<long>.Rent(count);
