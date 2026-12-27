@@ -1241,6 +1241,7 @@ internal static class DictionaryOwnerFile
                         DictionaryJsonReuseEmitter.TryRefillStringMap(w, value);
                     DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
                         properties: DictionaryJsonPropertyReader.Supports(key),
+                        integerNames: contractModel?.Supports("JsonIntegerProperties") == true,
                         orderedPairs: contractModel?.Supports("JsonPositionalPairs") == true,
                         stableKeys: key == "string" && contractModel?.Supports("JsonStableKeys") == true,
                         compactScalarLease: GenericIdentity.IsRaw(GenericFormatterReuse.Real(key)) &&
@@ -1262,7 +1263,8 @@ internal static class DictionaryOwnerFile
                             w.Indented(() => w.Line("return;"));
                         }
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, "value[key] = itemValue;",
-                            compact: contractModel?.Supports("JsonCompactProperties") == true, keyType: key);
+                            compact: contractModel?.Supports("JsonCompactProperties") == true, keyType: key,
+                            integerNames: contractModel?.Supports("JsonIntegerProperties") == true);
                         w.Line("return;");
                         w.Close();
                     }

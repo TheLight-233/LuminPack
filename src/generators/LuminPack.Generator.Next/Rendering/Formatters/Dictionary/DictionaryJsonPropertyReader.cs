@@ -32,10 +32,11 @@ internal static class DictionaryJsonPropertyReader
     /// <param name="firstPropertySelected">Whether the first property token has already been selected.</param>
     /// <param name="matchScalar">Whether a concurrent key lookup supplies both the key and scalar seed.</param>
     /// <param name="keyType">The declared dictionary key or its shared placeholder.</param>
+    /// <param name="integerNames">Whether canonical literal integers can be decoded directly.</param>
     /// <param name="compact">Whether a fresh key can be decoded together with the value head.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string valueType, string jsonReader,
         string store, string? seedKey = null, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null,
-        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false, string keyType = "string")
+        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false, string keyType = "string", bool integerNames = false)
     {
         const string exception = "global::LuminPack.Code.LuminPackExceptionHelper";
         string tokens = jsonReader + ".JsonTokenType.";
@@ -61,12 +62,19 @@ internal static class DictionaryJsonPropertyReader
         if (keyType != "string")
         {
             string scalar = GenericFormatterReuse.Real(keyType);
+            if (integerNames)
+            {
+                w.Line("if (!reader.TryReadIntegerPropertyName<TLuminProfile, " + scalar + ">(out var number))");
+                w.Open();
+            }
             w.Line("string name = reader.Read<string, TLuminProfile>();");
             w.Line("if (!" + scalar + ".TryParse(name, global::System.Globalization.NumberStyles.AllowLeadingSign,");
-            w.Line("    global::System.Globalization.CultureInfo.InvariantCulture, out var number) ||");
+            w.Line("    global::System.Globalization.CultureInfo.InvariantCulture, out " + (integerNames ? "" : "var ") + "number) ||");
             w.Line("    name[0] == '+' || name[name.Length - 1] == '\\0' || (name.Length > 1 && name[0] == '0') ||");
             w.Line("    (name[0] == '-' && name[1] == '0'))");
             w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Invalid integer dictionary key.\");"));
+            if (integerNames)
+                w.Close();
             string decoded = scalar == keyType ? "number" :
                 w.A("Unsafe") + ".As<" + scalar + ", " + keyType + ">(ref number)";
             w.Line(keyType + " key = " + decoded + ";");

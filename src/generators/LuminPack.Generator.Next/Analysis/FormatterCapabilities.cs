@@ -245,6 +245,23 @@ internal static class FormatterCapabilities
             result.Add("ReadOnlyJsonStrings");
         if (modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
             "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
+            "System.Collections.Generic.SortedDictionary" or "System.Collections.Generic.SortedList" or
+            "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableSortedDictionary" or
+            "System.Collections.Immutable.IImmutableDictionary" or "System.Collections.Frozen.FrozenDictionary" or
+            "System.Collections.Concurrent.ConcurrentDictionary" && IsJsonInteger(named.TypeArguments[0]))
+        {
+            if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation))
+                result.Add("JsonIntegerProperties");
+            var value = named.TypeArguments[1];
+            if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+                "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
+                "System.Collections.Generic.SortedList" &&
+                (value.SpecialType == SpecialType.System_String || value.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(value)) &&
+                FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
+                result.Add("JsonObjectCapacity");
+        }
+        if (modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+            "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
             "System.Collections.Generic.SortedList" && named.TypeArguments[0].SpecialType == SpecialType.System_String)
         {
             var value = named.TypeArguments[1];
@@ -1178,15 +1195,21 @@ internal static class FormatterCapabilities
             result.Add("ReadJsonPrimitiveRun");
     }
 
+    /// <summary>Identifies the exact fixed-width integer types with canonical JSON number syntax.</summary>
+    /// <param name="type">The element or property key type.</param>
+    /// <returns>Whether the JSON integer readers support the type.</returns>
+    private static bool IsJsonInteger(ITypeSymbol type) =>
+        type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or
+            SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+            SpecialType.System_Byte or SpecialType.System_SByte;
+
     /// <summary>Checks the scalar input contract before enabling a complete integer array read.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="element">The element symbol.</param>
     /// <param name="result">The detected operations.</param>
     private static void CaptureIntegerRunReader(Compilation compilation, ITypeSymbol element, List<string> result)
     {
-        if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or
-            SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_SByte &&
-            FormatterRuntimeTraits.HasJsonIntegerRunReader(compilation))
+        if (IsJsonInteger(element) && FormatterRuntimeTraits.HasJsonIntegerRunReader(compilation))
         {
             result.Add("ReadJsonIntegerRun");
             if (FormatterRuntimeTraits.HasJsonLocalIntegerRun(compilation))

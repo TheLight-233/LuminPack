@@ -55,7 +55,8 @@ internal static class SortedDictionaryOwnerFile
         const string add = "if (streaming) value.Add(key!, itemValue);";
         if (properties)
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
-                beforeStore: Store, firstPropertySelected: true, keyType: c.Key);
+                beforeStore: Store, firstPropertySelected: true, keyType: c.Key,
+                integerNames: c.Supports("JsonIntegerProperties"));
         else
             DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, add, beforeStore: Store);
         w.Close();

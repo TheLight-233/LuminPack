@@ -10,6 +10,73 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
+    /// <summary>Reads a selected canonical integer property without allocating its string representation.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <typeparam name="TKey">The exact fixed-width integer key type.</typeparam>
+    /// <param name="key">The checked property key, or the default value on a miss.</param>
+    /// <returns>True after the closing quote, or false with the original token and position intact.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadIntegerPropertyName<TOptions, TKey>(out TKey key)
+        where TOptions : struct, ILuminPackOptions where TKey : unmanaged
+    {
+        key = default;
+        bool strict = IsBuiltInStrictJson<TOptions>();
+        if (!IsIntegerRunElement<TKey>() || (!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
+            CurrentTokenType != JsonTokenType.String || Depth <= 0 || !IsCurrentContainerObject() ||
+            (strict && GrammarState != JsonStateColon) || !HasArrayCapacityInput<TOptions>(3))
+            return false;
+
+        int step = default(TOptions).JsonByteCount(1);
+        int position = Position;
+        int last = Buffer.Length - step;
+        ref byte source = ref MemoryMarshal.GetReference(Buffer);
+        if (LoadPlainNumberCodeUnit(ref source, position, step) != '"')
+            return false;
+        position += step;
+        int unit = LoadPlainNumberCodeUnit(ref source, position, step);
+        bool signed = typeof(TKey) == typeof(int) || typeof(TKey) == typeof(long) ||
+            typeof(TKey) == typeof(short) || typeof(TKey) == typeof(sbyte);
+        bool negative = unit == '-';
+        if (negative)
+        {
+            if (!signed)
+                return false;
+            position += step;
+            unit = LoadPlainNumberCodeUnit(ref source, position, step);
+        }
+
+        uint first = (uint)(unit - '0');
+        if (first > 9 || (first == 0 && negative))
+            return false;
+        ulong magnitude = first;
+        int start = position;
+        while (true)
+        {
+            position += step;
+            if (position > last)
+                return false;
+            unit = LoadPlainNumberCodeUnit(ref source, position, step);
+            uint digit = (uint)(unit - '0');
+            if (digit > 9)
+                break;
+            // A leading zero must stand alone. Only UInt64 can accept a twentieth digit.
+            if (first == 0 || (position - start >= 19 * step &&
+                (typeof(TKey) != typeof(ulong) || position - start > 19 * step || magnitude > ulong.MaxValue / 10 ||
+                 (magnitude == ulong.MaxValue / 10 && digit > ulong.MaxValue % 10))))
+                return false;
+            magnitude = magnitude * 10 + digit;
+        }
+
+        ulong maximum = (signed ? (ulong)long.MaxValue : ulong.MaxValue) >> (8 * (8 - Unsafe.SizeOf<TKey>()));
+        if (unit != '"' || magnitude > maximum + (negative ? 1UL : 0UL))
+            return false;
+        StoreIntegerBits(ref key, negative ? unchecked(0UL - magnitude) : magnitude);
+        Position = position + step;
+        CompleteValue();
+        return true;
+    }
+
     /// <summary>Reads a literal property name and selects its value on a built-in object profile.</summary>
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
     /// <param name="key">The fresh key on success.</param>

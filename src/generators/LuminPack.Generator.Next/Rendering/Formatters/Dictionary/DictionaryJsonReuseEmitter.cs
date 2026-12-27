@@ -30,6 +30,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
     /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
     /// <param name="sortedTree">The exact sorted dictionary when a verified tree can be republished.</param>
+    /// <param name="integerNames">Whether the selected property can use the integer name reader.</param>
     /// <param name="stableKeys">Whether this exact mutable dictionary can retain its dense string key storage.</param>
     /// <param name="orderedPairs">Whether key and value reading use only intrinsic codecs.</param>
     /// <param name="appendSorted">Whether the sorted list can use its checked append.</param>
@@ -37,7 +38,7 @@ internal static class DictionaryJsonReuseEmitter
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
         bool boundedSnapshot = false, bool properties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
         bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
-        bool stableKeys = false)
+        bool stableKeys = false, bool integerNames = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -216,7 +217,7 @@ internal static class DictionaryJsonReuseEmitter
                     writer.Line(pool + ".Return(entries, " + clear + ");");
                     writer.Line("entries = larger;");
                     writer.Close();
-                }, firstPropertySelected: true, keyType: key);
+                }, firstPropertySelected: true, keyType: key, integerNames: integerNames);
             w.Close();
             w.Line("else");
             w.Open();

@@ -427,14 +427,8 @@ public ref partial struct LuminPackJsonReader
                 ref T slot = ref destination[index++];
                 if (optional)
                     StoreOptionalInteger(ref slot, bits);
-                else if (Unsafe.SizeOf<T>() == sizeof(int))
-                    Unsafe.As<T, uint>(ref slot) = unchecked((uint)bits);
-                else if (Unsafe.SizeOf<T>() == sizeof(long))
-                    Unsafe.As<T, ulong>(ref slot) = bits;
-                else if (Unsafe.SizeOf<T>() == sizeof(short))
-                    Unsafe.As<T, ushort>(ref slot) = unchecked((ushort)bits);
                 else
-                    Unsafe.As<T, byte>(ref slot) = unchecked((byte)bits);
+                    StoreIntegerBits(ref slot, bits);
             }
             position += step;
             if (unit == ',')
@@ -451,6 +445,23 @@ public ref partial struct LuminPackJsonReader
     Fallback:
         count = 0;
         return false;
+    }
+
+    /// <summary>Stores the checked bits of a non-nullable integer without a conversion through object.</summary>
+    /// <typeparam name="T">One of the eight exact built-in integer types.</typeparam>
+    /// <param name="slot">The result slot.</param>
+    /// <param name="bits">The two's complement representation after range validation.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreIntegerBits<T>(ref T slot, ulong bits)
+    {
+        if (Unsafe.SizeOf<T>() == sizeof(int))
+            Unsafe.As<T, uint>(ref slot) = unchecked((uint)bits);
+        else if (Unsafe.SizeOf<T>() == sizeof(long))
+            Unsafe.As<T, ulong>(ref slot) = bits;
+        else if (Unsafe.SizeOf<T>() == sizeof(short))
+            Unsafe.As<T, ushort>(ref slot) = unchecked((ushort)bits);
+        else
+            Unsafe.As<T, byte>(ref slot) = unchecked((byte)bits);
     }
 
     /// <summary>Publishes the checked integer with its exact nullable payload type.</summary>

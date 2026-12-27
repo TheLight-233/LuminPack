@@ -749,6 +749,23 @@ internal static class FormatterRuntimeTraits
     internal static bool HasCompactJsonProperty(Compilation compilation)
         => HasJsonTextReader(compilation, "TryReadCompactProperty", compilation.GetSpecialType(SpecialType.System_String));
 
+    /// <summary>Checks the selected integer property reader and both generic constraints.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the reader can decode a canonical integer key into its declared type.</returns>
+    internal static bool HasJsonIntegerProperty(Compilation compilation)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        return options != null && reader?.GetMembers("TryReadIntegerPropertyName").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 2, RefKind: RefKind.None, DeclaredAccessibility: Accessibility.Public,
+                ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 1 } &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.TypeParameters[1] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.Length: 0 } &&
+            method.Parameters[0].RefKind == RefKind.Out &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.TypeParameters[1])) == true;
+    }
+
     /// <summary>Checks the optional literal reader and the exact span type of the consuming compilation.</summary>
     /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
     /// <returns>Whether the reader returns a UTF-16 span under a compiled profile.</returns>

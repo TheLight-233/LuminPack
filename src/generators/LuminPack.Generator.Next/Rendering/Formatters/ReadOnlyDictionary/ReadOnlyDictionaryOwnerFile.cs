@@ -84,7 +84,8 @@ internal static class ReadOnlyDictionaryOwnerFile
                 ">.Default.Equals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);");
             if (properties)
                 DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
-                    seedValue: seed, beforeStore: Reserve, keyType: c.Key);
+                    seedValue: seed, beforeStore: Reserve, keyType: c.Key,
+                    integerNames: c.Supports("JsonIntegerProperties"));
             else
             {
                 w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");

@@ -10,6 +10,7 @@ using LuminPack.Option;
 using Xunit;
 using ReuseNode = LuminPackUnitTest.DeserializeReuseTest.ReuseNode;
 using StrictUtf8 = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackUtf8LengthOptions, LuminPack.Option.LuminPackGeneralFormat, LuminPack.Option.LuminPackDefaultDepth, LuminPack.Option.LuminPackStrictJson>;
+using StrictUtf16 = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackUtf16LengthOptions, LuminPack.Option.LuminPackGeneralFormat, LuminPack.Option.LuminPackDefaultDepth, LuminPack.Option.LuminPackStrictJson>;
 
 namespace LuminPackUnitTest;
 
@@ -56,6 +57,58 @@ public sealed class JsonDictionaryObjectTest
         IReadOnlyDictionary<ulong, int> view = new SortedList<ulong, int> { [7] = 9 };
         Assert.Equal(json, LuminPackSerializer.SerializeJson(view));
     }
+
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks width, sign and token state on unaligned input in both strict profiles.</summary>
+    [Fact]
+    public void IntegerPropertyProbeChecksBoundsBeforeAdvancing()
+    {
+        CheckNames<sbyte>("-128", sbyte.MinValue, "127", sbyte.MaxValue, "-129", "128");
+        CheckNames<byte>("0", 0, "255", byte.MaxValue, "-1", "256");
+        CheckNames<short>("-32768", short.MinValue, "32767", short.MaxValue, "-32769", "32768");
+        CheckNames<ushort>("0", 0, "65535", ushort.MaxValue, "-1", "65536");
+        CheckNames<int>("-2147483648", int.MinValue, "2147483647", int.MaxValue, "-2147483649", "2147483648");
+        CheckNames<uint>("0", 0, "4294967295", uint.MaxValue, "-1", "4294967296");
+        CheckNames<long>("-9223372036854775808", long.MinValue, "9223372036854775807", long.MaxValue,
+            "-9223372036854775809", "9223372036854775808");
+        CheckNames<ulong>("0", 0, "18446744073709551615", ulong.MaxValue, "-1", "18446744073709551616");
+
+        static void CheckNames<TKey>(string minText, TKey min, string maxText, TKey max, string below, string above)
+            where TKey : unmanaged
+        {
+            CheckName<StrictUtf8, TKey>(Encoding.UTF8, minText, min);
+            CheckName<StrictUtf8, TKey>(Encoding.UTF8, maxText, max);
+            CheckName<StrictUtf16, TKey>(Encoding.Unicode, minText, min);
+            CheckName<StrictUtf16, TKey>(Encoding.Unicode, maxText, max);
+            foreach (string name in new[] { below, above, "", "-0", "01", "-", "+1", "1.0", "\\u0031", "184467440737095516159" })
+            {
+                CheckName<StrictUtf8, TKey>(Encoding.UTF8, name, null);
+                CheckName<StrictUtf16, TKey>(Encoding.Unicode, name, null);
+            }
+        }
+
+        static void CheckName<TOptions, TKey>(Encoding encoding, string name, TKey? expected)
+            where TOptions : struct, ILuminPackOptions where TKey : unmanaged
+        {
+            byte[] bytes = [0xcc, .. encoding.GetBytes("{\"" + name + "\":7}"), 0xcc];
+            ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            reader.TryConsumeObjectStart<TOptions>();
+            Assert.True(reader.Read<TOptions>());
+            var before = (reader.Position, reader.Depth, reader.CurrentTokenType, reader.GrammarState);
+            Assert.Equal(expected.HasValue, reader.TryReadIntegerPropertyName<TOptions, TKey>(out var key));
+            if (expected.HasValue)
+                Assert.Equal(expected.Value, key);
+            else
+            {
+                Assert.Equal(before, (reader.Position, reader.Depth, reader.CurrentTokenType, reader.GrammarState));
+                Assert.Equal(name == "\\u0031" ? "1" : name, reader.Read<string, TOptions>());
+            }
+            Assert.True(reader.Read<TOptions>());
+            Assert.Equal(7, reader.Read<int, TOptions>());
+        }
+    }
+#endif
 
     /// <summary>Invalid property names cannot publish a partially decoded dictionary.</summary>
     /// <param name="name">A noncanonical or out-of-range Int32.</param>

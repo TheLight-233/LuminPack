@@ -30,6 +30,8 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
         var noProperty = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
+        var noIntegerName = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadIntegerPropertyName")));
         var noFreshMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadFreshStringMap")));
         var noPayloadMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -44,7 +46,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noFreshMap, noPayloadMap, noJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -69,6 +71,7 @@ internal static class SerializerStableStringDictionaryRegression
                 generated.Contains(".TryReadPreparedJsonStringMap<string, TLuminProfile>(ref reader, staged, true)", StringComparison.Ordinal) != (input != noJsonBuilder) ||
                 generated.Contains(".TryRefillJsonStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (expected && input != noJsonRefill) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
+                generated.Contains(".TryReadIntegerPropertyName<TLuminProfile, int>", StringComparison.Ordinal) != (input != noIntegerName) ||
                 generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
                 generated.Contains(".TryCommitStableStringKeys(value, entries, count)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryCommitStableStringKeys(destination, items, count)", StringComparison.Ordinal) != expected ||
@@ -349,6 +352,9 @@ internal static class SerializerStableStringDictionaryRegression
         {
             public static void CheckLimitedMap()
             {
+                var integerMap = LuminPackSerializer.DeserializeJson<Dictionary<int, int>>("{\"-2147483648\":3,\"1\":1,\"\\u0031\":2}");
+                if (integerMap.Count != 2 || integerMap[int.MinValue] != 3 || integerMap[1] != 2)
+                    throw new System.Exception("A JSON integer key changed sign or lost the last duplicate.");
                 var pairs = new Dictionary<string, string> { [""] = null, ["caf\u00e9"] = "value", ["\u03bb"] = "\u6771\u4eac" };
                 var plainPairs = LuminPackSerializer.Serialize(pairs);
                 var fresh = LuminPackSerializer.Deserialize<Dictionary<string, string>>(plainPairs);
