@@ -181,12 +181,20 @@ internal static class BlockingCollectionOwnerFile
                 ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateJsonBlockingCollection(value))"
                 : "foreach (var item in value)");
             w.Open();
-            w.Line("if (!first)");
-            w.Line("    writer.WriteByteRaw<TOptions>((byte)',');");
-            w.Line("first = false;");
-            w.Line("writer.SetFirstElement(true);");
-            w.Line("var current = item;");
-            w.Line(element + ".Write<TOptions>(ref writer, in current);");
+            if (item == "string" && contract?.Supports("JsonStringElement") == true)
+            {
+                w.Line("writer.WriteEnumerationString<TOptions>(item, !first);");
+                w.Line("first = false;");
+            }
+            else
+            {
+                w.Line("if (!first)");
+                w.Line("    writer.WriteByteRaw<TOptions>((byte)',');");
+                w.Line("first = false;");
+                w.Line("writer.SetFirstElement(true);");
+                w.Line("var current = item;");
+                w.Line(element + ".Write<TOptions>(ref writer, in current);");
+            }
             w.Close();
             w.Close();
             w.Line("writer.WriteArrayEnd<TOptions>();");

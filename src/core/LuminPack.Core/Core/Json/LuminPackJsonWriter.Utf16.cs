@@ -50,8 +50,9 @@ public ref partial struct LuminPackJsonWriter
             }
         }
         if (separate)
-            Unsafe.WriteUnaligned(ref output, (ushort)Comma);
-        Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, skip * sizeof(char)), (ushort)Quote);
+            Unsafe.WriteUnaligned(ref output, (uint)Comma | ((uint)Quote << 16));
+        else
+            Unsafe.WriteUnaligned(ref output, (ushort)Quote);
         if (property)
             Unsafe.WriteUnaligned(ref Unsafe.Add(ref body, length * sizeof(char)), (uint)Quote | ((uint)Colon << 16));
         else

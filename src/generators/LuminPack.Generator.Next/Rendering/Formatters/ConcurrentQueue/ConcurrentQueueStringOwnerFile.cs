@@ -400,13 +400,7 @@ internal static class ConcurrentQueueStringOwnerFile
                         ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateJsonConcurrentQueue(value))"
                         : "foreach (var item in value)");
                     w.Open();
-                    w.Line("if (!isFirst)");
-                    w.Line("    writer.WriteByteRaw<TLuminProfile>((byte)',');");
-                    w.Line("else");
-                    w.Line("    isFirst = false;");
-                    w.Line("writer.SetFirstElement(true);");
-                    w.Line("var temp = item;");
-                    w.Line(element + ".Write<TLuminProfile>(ref writer, temp);");
+                    JsonSequenceElementWriter.Emit(w, set, queue, itemType, element);
                     w.Close();
                     w.Blank();
                     w.Line("writer.WriteArrayEnd<TLuminProfile>();");

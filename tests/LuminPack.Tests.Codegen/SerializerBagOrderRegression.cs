@@ -16,6 +16,7 @@ internal static class SerializerBagOrderRegression
         const string Lease = "RentConcurrentBagInAddOrder";
         const string Capture = "CaptureConcurrentBagInAddOrder";
         const string Strings = "WriteStringRun";
+        const string StringElement = "WriteEnumerationString";
         const string Root = "TryWriteRetainedBag";
         const string Record = "TryAllocateBagRecord";
         const string Fresh = "TryReadRawConcurrentBag";
@@ -38,7 +39,7 @@ internal static class SerializerBagOrderRegression
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
         string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore], [Lease, Traverse, scalar[1], queue[1], Stage], [Root, Push, scalar[2], Strings],
-            [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage], []];
+            [Append, Seed, ReadRange, scalar[3], StringElement], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -61,6 +62,8 @@ internal static class SerializerBagOrderRegression
                     throw new InvalidOperationException("Stale concurrent order capability in " + mode);
                 string all = string.Join("\n", generated);
                 bool snapshots = !missing.Contains(Lease) && !missing.Contains(Capture);
+                if (all.Contains(".WriteEnumerationString<TLuminProfile>(", StringComparison.Ordinal) == missing.Contains(StringElement))
+                    throw new InvalidOperationException("Incorrect JSON string enumeration in " + mode);
                 if (all.Contains(".WriteStringRun<TLuminProfile>(snapshot)", StringComparison.Ordinal) != (snapshots && !missing.Contains(Strings)))
                     throw new InvalidOperationException("Incorrect JSON reference bag snapshot in " + mode);
                 if (all.Contains(".RestoreStackFromTop(", StringComparison.Ordinal) == missing.Contains(Restore) ||

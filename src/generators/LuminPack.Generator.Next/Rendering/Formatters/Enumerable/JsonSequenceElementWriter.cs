@@ -18,6 +18,13 @@ internal static class JsonSequenceElementWriter
     internal static void Emit(CodeWriter w, SharedFormatterSet set, string sequence, string scalar, string owner,
         string writer = "writer", string first = "isFirst", string item = "item", bool utf8Only = false)
     {
+        if (scalar == "string" && set.FindFormatter(sequence)?.Supports("JsonStringElement") == true)
+        {
+            w.Line(writer + ".WriteEnumerationString<TLuminProfile>(" + item + ", !" + first + ");");
+            w.Line(first + " = false;");
+            return;
+        }
+
         bool fusedInteger = GenericFormatterReuse.Real(scalar) is "int" or "long" &&
             set.FindFormatter(sequence)?.Supports("JsonIntegerElement") == true;
         if (fusedInteger)

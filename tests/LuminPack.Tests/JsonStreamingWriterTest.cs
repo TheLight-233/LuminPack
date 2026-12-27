@@ -813,6 +813,32 @@ public class JsonStreamingWriterTest
     }
 
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks the separator callback sees the original load order of mutable and captured string slots.</summary>
+    [Fact]
+    public void StringMemoryKeepsItsCaptureOrderAtASeparator()
+    {
+        foreach (bool mutable in new[] { true, false })
+        {
+            string[] values = ["a", "b", "c"];
+            var output = new ChunkWriter();
+            var writer = new LuminPackJsonWriter(output, default!, 4);
+            output.OnGetMemory = () => { values[1] = "changed"; values[2] = "last"; };
+            if (mutable)
+            {
+                Memory<string> input = values;
+                LuminPackSerializer.SerializeJson<Memory<string>, TestUtf8Length>(ref writer, in input);
+            }
+            else
+            {
+                ReadOnlyMemory<string> input = values;
+                LuminPackSerializer.SerializeJson<ReadOnlyMemory<string>, TestUtf8Length>(ref writer, in input);
+            }
+            writer.FlushToBufferWriter();
+            Assert.Equal(2, output.CommitCount);
+            Assert.Equal(mutable ? "[\"a\",\"changed\",\"last\"]" : "[\"a\",\"b\",\"last\"]", Encoding.UTF8.GetString(output.ToArray()));
+        }
+    }
+
     /// <summary>Checks that a segment callback can change the next pair but cannot replace the captured value.</summary>
     [Fact]
     public void DictionaryPropertiesCaptureOnePairAcrossAChunkBoundary()

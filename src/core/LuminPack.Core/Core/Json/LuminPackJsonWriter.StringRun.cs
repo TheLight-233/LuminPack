@@ -3,7 +3,9 @@ using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
+using LuminPack.Code;
 using LuminPack.Internal;
 using LuminPack.Option;
 
@@ -11,6 +13,87 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonWriter
 {
+    /// <summary>Writes one captured string and its separator without advancing the enumerator.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <param name="item">The item already obtained from the current traversal.</param>
+    /// <param name="separate">Whether a comma precedes this item.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteEnumerationString<TOptions>(string? item, bool separate) where TOptions : struct, ILuminPackOptions
+    {
+        nuint room = (nuint)Unsafe.ByteOffset(ref Current, ref _end);
+        if (room > (uint)Buffer.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(Position);
+        if (TryWriteUtf16Window<TOptions>(item, separate, property: false))
+            return;
+        if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
+            (HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
+            default(TOptions).JsonByteCount(1) == 1 && Owner != null && item is { Length: <= int.MaxValue - 3 })
+        {
+            int skip = separate ? 1 : 0;
+            int width = item.Length + 2 + skip;
+            if (room >= (uint)width)
+            {
+                ref byte output = ref Current;
+                ref byte body = ref Unsafe.Add(ref output, skip + 1);
+                bool literal = item.Length <= 32 ? TryCopyShortJsonAscii(item, ref body) : TryCopyLongJsonAscii(item, ref body);
+                if (!literal)
+                {
+                    WriteMixedEnumerationString<TOptions>(item, separate);
+                    return;
+                }
+                if (separate)
+                    Unsafe.WriteUnaligned(ref output, (ushort)0x222c);
+                else
+                    output = Quote;
+                Unsafe.Add(ref output, width - 1) = Quote;
+                Advance(width);
+                IsFirstElement = false;
+                return;
+            }
+        }
+        WriteScalarEnumerationString<TOptions>(item, separate);
+    }
+
+    /// <summary>Narrows a long ASCII value within a disjoint owned window.</summary>
+    /// <param name="item">A string longer than 32 code units.</param>
+    /// <param name="body">An uncommitted destination with at least one byte per input code unit.</param>
+    /// <returns>True for a complete literal. On a miss the encoded prefix must be rewritten.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryCopyLongJsonAscii(string item, ref byte body) =>
+        AdvSimd.Arm64.IsSupported && EncodeAsciiPrefixArm64(item, ref body) == item.Length;
+
+    /// <summary>Writes the full string after a bounded ASCII miss without repeating the same short probe.</summary>
+    /// <typeparam name="TOptions">The compiled UTF-8 profile.</typeparam>
+    /// <param name="item">The original text, including any uncommitted prefix.</param>
+    /// <param name="separate">Whether a comma precedes this item.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WriteMixedEnumerationString<TOptions>(string item, bool separate) where TOptions : struct, ILuminPackOptions
+    {
+        if (separate)
+            WriteByteRaw<TOptions>(Comma);
+        IsFirstElement = false;
+        WriteByteRaw<TOptions>(Quote);
+        if (item.Length < 4)
+            WriteShortUtf8Fallback<TOptions>(item);
+        else
+            WriteStringContentUtf8Encoded<TOptions>(item);
+        WriteByteRaw<TOptions>(Quote);
+    }
+
+    /// <summary>Preserves the scalar callback and failure order at an encoding or storage boundary.</summary>
+    /// <typeparam name="TOptions">The original document profile.</typeparam>
+    /// <param name="item">The item captured before any output callbacks.</param>
+    /// <param name="separate">Whether a comma precedes this item.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WriteScalarEnumerationString<TOptions>(string? item, bool separate) where TOptions : struct, ILuminPackOptions
+    {
+        if (separate)
+            WriteByteRaw<TOptions>(Comma);
+        IsFirstElement = true;
+        Write<TOptions>(item);
+    }
+
     /// <summary>Writes the contents of a newly opened string array, preserving the scalar growth order.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="items">The array elements in document order.</param>

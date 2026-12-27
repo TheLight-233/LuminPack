@@ -271,13 +271,7 @@ internal static class ImmutableArrayStringOwnerFile
                     w.Line("do");
                     w.Open();
                     w.Line("string item = " + memory + ".Add(ref first, (nint)(uint)i);");
-                    w.Line("if (!isFirst)");
-                    w.Line("    writer.WriteByteRaw<TLuminProfile>((byte)',');");
-                    w.Line("else");
-                    w.Line("    isFirst = false;");
-                    w.Line("writer.SetFirstElement(true);");
-                    w.Line("var temp = item;");
-                    w.Line(element + ".Write<TLuminProfile>(ref writer, temp);");
+                    JsonSequenceElementWriter.Emit(w, set, array, "string", element);
                     w.Close();
                     w.Line("while (++i < items.Length);");
                     w.Blank();

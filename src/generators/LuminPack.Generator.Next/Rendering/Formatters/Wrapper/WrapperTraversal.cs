@@ -228,6 +228,11 @@ internal static class WrapperTraversal
 
         void WriteElement(string separate)
         {
+            if (c.Scalar == "string" && c.Supports("JsonStringElement"))
+            {
+                w.Line("writer.WriteEnumerationString<TLuminProfile>(item, " + separate + ");");
+                return;
+            }
             w.Line("if (" + separate + ") writer.WriteByteRaw<TLuminProfile>((byte)',');");
             w.Line("writer.SetFirstElement(true);");
             w.Line(elementOwner + ".Write<TLuminProfile>(ref writer, item);");

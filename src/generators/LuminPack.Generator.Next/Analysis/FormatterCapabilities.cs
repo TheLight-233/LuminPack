@@ -55,6 +55,8 @@ internal static class FormatterCapabilities
         string definition = named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name;
         if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_String)
         {
+            if (FormatterConcurrentTraits.HasJsonStringElement(compilation))
+                result.Add("JsonStringElement");
             bool listInterface = SequenceInterface(definition);
             if (definition == "System.Collections.Generic.List" || listInterface)
             {

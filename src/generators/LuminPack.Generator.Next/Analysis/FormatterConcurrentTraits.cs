@@ -704,6 +704,13 @@ internal static class FormatterConcurrentTraits
         return HasJsonWriterOperation(compilation, "WriteEnumerationElement", element, compilation.GetSpecialType(SpecialType.System_Boolean));
     }
 
+    /// <summary>Checks the operation that combines a captured string with its sequence separator.</summary>
+    /// <param name="compilation">The consuming compilation and its runtime references.</param>
+    /// <returns>Whether the runtime accepts a string and a by-value Boolean under the compiled profile.</returns>
+    internal static bool HasJsonStringElement(Compilation compilation) =>
+        HasJsonWriterOperation(compilation, "WriteEnumerationString", compilation.GetSpecialType(SpecialType.System_String),
+            compilation.GetSpecialType(SpecialType.System_Boolean));
+
     /// <summary>Checks both complete integer entry writer overloads for generic scalar roots.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <returns>Whether the runtime can combine one pair's framing and numeric writes.</returns>

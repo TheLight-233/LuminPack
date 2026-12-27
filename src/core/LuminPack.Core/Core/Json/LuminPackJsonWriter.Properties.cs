@@ -44,7 +44,7 @@ public ref partial struct LuminPackJsonWriter
         }
         else if (utf8)
         {
-            if (!TryCopyPropertyAscii(value, ref Unsafe.Add(ref token, 1)))
+            if (!TryCopyShortJsonAscii(value, ref Unsafe.Add(ref token, 1)))
                 return FinishPropertyText<TOptions>(head, value);
             token = Quote;
             Unsafe.Add(ref token, value.Length + 1) = Quote;
@@ -127,7 +127,7 @@ public ref partial struct LuminPackJsonWriter
                 if (EncodeAsciiPrefixArm64(key, ref name) != key.Length)
                     return FinishUtf8PropertyName<TOptions>(key);
             }
-            else if (!TryCopyPropertyAscii(key, ref name))
+            else if (!TryCopyShortJsonAscii(key, ref name))
                 return FinishUtf8PropertyName<TOptions>(key);
             if (skip == 0)
                 output = Quote;
@@ -188,7 +188,7 @@ public ref partial struct LuminPackJsonWriter
     /// <param name="body">Space for at least one output byte per input unit.</param>
     /// <returns>Whether the literal required neither transcoding nor escapes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryCopyPropertyAscii(string text, ref byte body) => text.Length < 4
+    private static bool TryCopyShortJsonAscii(string text, ref byte body) => text.Length < 4
         ? text.Length == 0 || TryWriteTinyName(text, ref body)
         : ShortAsciiTranscoder.TryEncode(text, MemoryMarshal.CreateSpan(ref body, text.Length), escapeJson: true);
 

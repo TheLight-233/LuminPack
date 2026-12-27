@@ -942,6 +942,8 @@ internal static class EnumerableOwnerTemplate
                         bool scopedFallback = context.Supports("CopyImmutableHashTree") || context.Supports("CopyImmutableSortedTree") ||
                             context.Supports("CopyImmutableListTree");
                         bool entryTraversal = fact.Family.Kind == CollectionKind.HashSet && context.Supports("JsonHashSetTraversal");
+                        bool outlineWrapper = fact.Family.Kind == CollectionKind.Wrapper && scalar == "string" &&
+                            context.Supports("WrapperJsonStorage") && context.Supports("JsonStringElement");
                         if (entryTraversal)
                         {
                             w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryGetHashSetTraversal(value, out var view))");
@@ -952,6 +954,11 @@ internal static class EnumerableOwnerTemplate
                             w.Close();
                             w.Line("else");
                             w.Indented(() => w.Line("WriteEnumerated(ref writer, value);"));
+                        }
+                        else if (outlineWrapper)
+                            w.Line("WriteEnumerated(ref writer, value);");
+                        if (entryTraversal || outlineWrapper)
+                        {
                             w.Blank();
                             w.Line(w.MethodImpl("NoInlining"));
                             w.Line("static void WriteEnumerated(scoped ref " + jsonWriter + " writer, " + sequence + " value)");
@@ -963,7 +970,7 @@ internal static class EnumerableOwnerTemplate
                         string source = concurrentStack ? context.Source("value") : "value";
                         w.Line("foreach (var item in " + source + ")");
                         w.Open();
-                        if (fact.Family.Kind == CollectionKind.HashSet)
+                        if (fact.Family.Kind == CollectionKind.HashSet || scalar == "string")
                             JsonSequenceElementWriter.Emit(w, set, sequence, scalar, elementOwner, utf8Only: true);
                         else
                         {
@@ -978,7 +985,7 @@ internal static class EnumerableOwnerTemplate
                         w.Close();
                         if (scopedFallback)
                             w.Close();
-                        if (entryTraversal)
+                        if (entryTraversal || outlineWrapper)
                             w.Close();
                     }
                     w.Blank();

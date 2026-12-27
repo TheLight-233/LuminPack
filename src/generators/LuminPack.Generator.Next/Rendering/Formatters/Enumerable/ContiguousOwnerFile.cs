@@ -737,15 +737,24 @@ internal static class ContiguousOwnerFile
                 w.Line("do");
                 w.Open();
                 string load = "var item = " + Unsafe + ".Add(ref firstItem, (nint)(uint)index);";
-                // Mutable Memory reads the slot after the separator can call the output owner.
-                if (readBeforeSeparator)
+                if (readBeforeSeparator && element.Type == "string" && model.Supports("JsonStringElement"))
+                {
                     w.Line(load);
-                w.Line("if (!first) writer.WriteByteRaw<TLuminProfile>((byte)',');");
-                w.Line("first = false;");
-                w.Line("writer.SetFirstElement(true);");
-                if (!readBeforeSeparator)
-                    w.Line(load);
-                w.Line(FormatterElementEmitter.Owner(set, element) + ".Write<TLuminProfile>(ref writer, in item);");
+                    w.Line("writer.WriteEnumerationString<TLuminProfile>(item, !first);");
+                    w.Line("first = false;");
+                }
+                else
+                {
+                    // Mutable Memory reads the slot after the separator can call the output owner.
+                    if (readBeforeSeparator)
+                        w.Line(load);
+                    w.Line("if (!first) writer.WriteByteRaw<TLuminProfile>((byte)',');");
+                    w.Line("first = false;");
+                    w.Line("writer.SetFirstElement(true);");
+                    if (!readBeforeSeparator)
+                        w.Line(load);
+                    w.Line(FormatterElementEmitter.Owner(set, element) + ".Write<TLuminProfile>(ref writer, in item);");
+                }
                 w.Close();
                 w.Line("while (++index < length);");
                 w.Close();
