@@ -4,6 +4,7 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LuminPack.Code;
 using LuminPack.Option;
 
 namespace LuminPack.Core;
@@ -23,18 +24,10 @@ public ref partial struct LuminPackJsonReader
     {
         storage = null!;
         count = 0;
-        if (!IsIntegerRunElement<T>())
+        if (!LuminPackMarshal.IsFixedInteger<T>())
             return false;
         return TryRentCompactArray<TOptions, T>(out storage, out count);
     }
-
-    /// <summary>Recognizes the exact integer elements accepted by the compact run reader.</summary>
-    /// <typeparam name="T">The generated element type.</typeparam>
-    /// <returns>Whether the integer reader can store directly into this element type.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsIntegerRunElement<T>() =>
-        typeof(T) == typeof(int) || typeof(T) == typeof(long) || typeof(T) == typeof(uint) || typeof(T) == typeof(ulong) ||
-        typeof(T) == typeof(sbyte) || typeof(T) == typeof(byte) || typeof(T) == typeof(short) || typeof(T) == typeof(ushort);
 
     /// <summary>Checks a complete compact integer array in private local storage before publishing the cursor.</summary>
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
@@ -49,7 +42,7 @@ public ref partial struct LuminPackJsonReader
     {
         count = 0;
         bool strict = IsBuiltInStrictJson<TOptions>();
-        if (!IsIntegerRunElement<T>() || scratch.Length is 0 or > 64 ||
+        if (!LuminPackMarshal.IsFixedInteger<T>() || scratch.Length is 0 or > 64 ||
             (!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
             CurrentTokenType != JsonTokenType.ArrayStart || Depth <= 0 ||
             (strict && (GrammarState != JsonStateValueOrEnd || IsCurrentContainerObject())) ||

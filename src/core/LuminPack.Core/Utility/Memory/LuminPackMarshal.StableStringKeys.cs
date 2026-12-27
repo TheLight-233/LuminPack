@@ -353,22 +353,26 @@ public static partial class LuminPackMarshal
     private static class StableStringKeyVersion<TValue>
     {
         /// <summary>The measured increments; no probe dictionary or user data is retained.</summary>
-        internal static readonly long Policy = Probe();
+        internal static readonly long Policy = MeasureDictionaryVersion<string, TValue>(string.Empty, "x");
+    }
 
-        /// <summary>Measures the runtime's actual public dictionary version increments once.</summary>
-        /// <returns>The Clear delta in the high word and the Add delta in the low word.</returns>
-        private static long Probe()
-        {
-            var dictionary = new Dictionary<string, TValue>(3);
-            var view = new DictionaryView<string, TValue>(dictionary);
-            dictionary.Add(string.Empty, default!);
-            int before = view._version;
-            dictionary.Add("x", default!);
-            int addDelta = unchecked(view._version - before);
-            before = view._version;
-            dictionary.Clear();
-            int clearDelta = unchecked(view._version - before);
-            return ((long)clearDelta << 32) | (uint)addDelta;
-        }
+    /// <summary>Measures the public version changes for the exact closed dictionary on this runtime.</summary>
+    /// <typeparam name="TKey">A built-in key type with callback-free equality.</typeparam>
+    /// <typeparam name="TValue">The destination value type.</typeparam>
+    /// <param name="first">The first probe key.</param>
+    /// <param name="second">A distinct second probe key.</param>
+    /// <returns>The Clear delta in the high word and the Add delta in the low word.</returns>
+    private static long MeasureDictionaryVersion<TKey, TValue>(TKey first, TKey second) where TKey : notnull
+    {
+        var dictionary = new Dictionary<TKey, TValue>(3);
+        var view = new DictionaryView<TKey, TValue>(dictionary);
+        dictionary.Add(first, default!);
+        int before = view._version;
+        dictionary.Add(second, default!);
+        int addDelta = unchecked(view._version - before);
+        before = view._version;
+        dictionary.Clear();
+        int clearDelta = unchecked(view._version - before);
+        return ((long)clearDelta << 32) | (uint)addDelta;
     }
 }

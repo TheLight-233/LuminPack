@@ -31,6 +31,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
     /// <param name="sortedTree">The exact sorted dictionary when a verified tree can be republished.</param>
     /// <param name="integerNames">Whether the selected property can use the integer name reader.</param>
+    /// <param name="stableIntegers">Whether the dense integer keys can be retained after complete staging.</param>
     /// <param name="stableKeys">Whether this exact mutable dictionary can retain its dense string key storage.</param>
     /// <param name="orderedPairs">Whether key and value reading use only intrinsic codecs.</param>
     /// <param name="appendSorted">Whether the sorted list can use its checked append.</param>
@@ -38,7 +39,7 @@ internal static class DictionaryJsonReuseEmitter
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
         bool boundedSnapshot = false, bool properties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
         bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
-        bool stableKeys = false, bool integerNames = false)
+        bool stableKeys = false, bool integerNames = false, bool stableIntegers = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -72,7 +73,25 @@ internal static class DictionaryJsonReuseEmitter
         if (properties)
             w.Close();
         string capacity = "global::System.Math.Max(length, oldCount)";
-        if (compactScalarLease)
+        bool retainText = stableIntegers && value == "string";
+        bool replaceScalar = stableIntegers && !retainText;
+        if (replaceScalar)
+        {
+            // The value reader overwrites an intrinsic scalar. A custom comparer or profile must still observe each lookup.
+            w.Line("bool replaceScalar = (" + jsonReader + ".CanStageCollection<TLuminProfile>(includeTokens: true) ||");
+            w.Line("    " + jsonReader + ".IsBuiltInStrictJson<TLuminProfile>()) &&");
+            w.Line("    global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default);");
+            w.Line("int capacity = value.Count;");
+            w.Line("if (capacity <= length || replaceScalar)");
+            w.Indented(() =>
+            {
+                // Even the shortest canonical property needs six input bytes including its separator. This is a sizing hint only.
+                w.Line("capacity = objectForm && capacity > length && (reader.Buffer.Length - reader.Position) / 6 >= capacity");
+                w.Line("    ? global::System.Math.Min(4096, capacity) : length;");
+            });
+            capacity = "capacity";
+        }
+        else if (compactScalarLease)
         {
             // A custom comparer or profile can extend the input after the count during decoding.
             w.Line("int capacity = value.Count;");
@@ -132,6 +151,18 @@ internal static class DictionaryJsonReuseEmitter
             }
             else
                 lookup = "if (!orderedKeys" + (key == "string" ? " || key is null" : "") + ") " + lookup;
+        }
+        string propertyLookup = replaceScalar ? "if (!replaceScalar) " + lookup : lookup;
+        if (retainText)
+        {
+            // Read the old value directly only while the verified slots match in order.
+            w.Line("var prior = objectForm && oldCount > 0 && (" + jsonReader + ".CanStageCollection<TLuminProfile>(includeTokens: true) ||");
+            w.Line("    " + jsonReader + ".IsBuiltInStrictJson<TLuminProfile>()) &&");
+            w.Line("    global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default) &&");
+            w.Line("    global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(value, out var previous) &&");
+            w.Line("    previous._count == oldCount && previous._freeCount == 0 ? previous._entries : null;");
+            propertyLookup = "if (prior is not null && count < oldCount && prior[count].Key == key) " +
+                "itemValue = prior[count].Value; else { prior = null; " + lookup + " }";
         }
         w.Line("var entries = " + pool + ".Rent(" + capacity + ");");
         w.Line("int count = 0;");
@@ -208,7 +239,7 @@ internal static class DictionaryJsonReuseEmitter
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader,
                 "entries[count++] = new " + pair + "(key, itemValue);",
                 "count < oldCount ? entries[count].Key : default!",
-                lookup, writer =>
+                propertyLookup, writer =>
                 {
                     writer.Line("if (count == entries.Length)");
                     writer.Open();
@@ -233,6 +264,12 @@ internal static class DictionaryJsonReuseEmitter
         if (stableKeys)
         {
             w.Line("if (count == oldCount && global::LuminPack.Code.LuminPackMarshal.TryCommitStableStringKeys(value, entries, count))");
+            w.Indented(() => w.Line("return;"));
+        }
+        if (stableIntegers)
+        {
+            w.Line("if (" + (retainText ? "prior is not null && " : "") +
+                "global::LuminPack.Code.LuminPackMarshal.TryCommitStableIntegerKeys(value, entries, count))");
             w.Indented(() => w.Line("return;"));
         }
         if (stagedConcurrent)

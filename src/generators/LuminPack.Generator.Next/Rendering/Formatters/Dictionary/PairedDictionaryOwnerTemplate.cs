@@ -1404,6 +1404,8 @@ internal static class PairedDictionaryOwnerTemplate
                         DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
                             integerNames: context.Supports("JsonIntegerProperties"),
                             properties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
+                            stableIntegers: context.UsesRawOrStringEntries && key == GenericFormatterReuse.Real(key) &&
+                                context.Supports("JsonStableIntegerKeys"),
                             orderedPairs: context.UsesRawOrStringEntries && context.Supports("JsonPositionalPairs"));
                         w.Close();
                         w.Blank();

@@ -253,12 +253,21 @@ internal static class FormatterCapabilities
             if (FormatterRuntimeTraits.HasJsonIntegerProperty(compilation))
                 result.Add("JsonIntegerProperties");
             var value = named.TypeArguments[1];
-            if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
-                "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
-                "System.Collections.Generic.SortedList" &&
-                (value.SpecialType == SpecialType.System_String || value.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(value)) &&
-                FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
-                result.Add("JsonObjectCapacity");
+            bool mutable = definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+                "System.Collections.Generic.IReadOnlyDictionary";
+            bool scalar = value.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(value) &&
+                value.SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr);
+            if (scalar || value.SpecialType == SpecialType.System_String)
+            {
+                if ((mutable || definition is "System.Collections.ObjectModel.ReadOnlyDictionary" or "System.Collections.Generic.SortedList") &&
+                    FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
+                    result.Add("JsonObjectCapacity");
+                if (mutable && FormatterRuntimeTraits.HasStrictJsonProfile(compilation) &&
+                    compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } dictionaryType &&
+                    (scalar || FormatterConcurrentTraits.HasDictionaryView(compilation, dictionaryType, "TryGetDenseDictionaryView")) &&
+                    FormatterConcurrentTraits.HasStableKeyCommit(compilation, dictionaryType, integer: true))
+                    result.Add("JsonStableIntegerKeys");
+            }
         }
         if (modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
             "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
@@ -277,7 +286,7 @@ internal static class FormatterCapabilities
                 if (direct && FormatterConcurrentTraits.HasJsonStringMapReader(compilation, mutableMap, prepared: true))
                     result.Add("PreparedJsonStringMap");
                 if (definition != "System.Collections.ObjectModel.ReadOnlyDictionary" &&
-                    FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, mutableMap))
+                    FormatterConcurrentTraits.HasStableKeyCommit(compilation, mutableMap))
                 {
                     result.Add("JsonStableKeys");
                     if (flat)
@@ -509,7 +518,7 @@ internal static class FormatterCapabilities
         {
             if (FormatterRuntimeTraits.HasEnumeratedStringKeyCheck(compilation))
                 result.Add("EnumeratedStringKey");
-            if (modern && !unity && FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, named.OriginalDefinition) &&
+            if (modern && !unity && FormatterConcurrentTraits.HasStableKeyCommit(compilation, named.OriginalDefinition) &&
                 FormatterConcurrentTraits.HasDictionaryView(compilation, named.OriginalDefinition, "TryGetDenseDictionaryView"))
                 result.Add("StableStringKeyCommit");
             if (result.Contains("StableStringKeyCommit") && CanCompareImmutableBytes(compilation, named.TypeArguments[1]) &&

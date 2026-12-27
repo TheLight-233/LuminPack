@@ -3,6 +3,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using LuminPack.Code;
 using LuminPack.Internal;
 using LuminPack.Option;
 
@@ -22,7 +23,7 @@ public ref partial struct LuminPackJsonReader
     {
         key = default;
         bool strict = IsBuiltInStrictJson<TOptions>();
-        if (!IsIntegerRunElement<TKey>() || (!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
+        if (!LuminPackMarshal.IsFixedInteger<TKey>() || (!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
             CurrentTokenType != JsonTokenType.String || Depth <= 0 || !IsCurrentContainerObject() ||
             (strict && GrammarState != JsonStateColon) || !HasArrayCapacityInput<TOptions>(3))
             return false;

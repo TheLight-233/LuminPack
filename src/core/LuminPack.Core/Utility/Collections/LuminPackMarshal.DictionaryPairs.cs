@@ -162,6 +162,14 @@ public static partial class LuminPackMarshal
         }
     }
 
+    /// <summary>Identifies the exact fixed-width integer types with callback-free equality and decimal syntax.</summary>
+    /// <typeparam name="T">The closed element or key type.</typeparam>
+    /// <returns>Whether the framework integer kernels support this type.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsFixedInteger<T>() =>
+        typeof(T) == typeof(int) || typeof(T) == typeof(long) || typeof(T) == typeof(uint) || typeof(T) == typeof(ulong) ||
+        typeof(T) == typeof(sbyte) || typeof(T) == typeof(byte) || typeof(T) == typeof(short) || typeof(T) == typeof(ushort);
+
     /// <summary>Reads fixed raw pairs and links the entries of a verified empty default dictionary in wire order.</summary>
     /// <typeparam name="TKey">The raw key type. Only built-in integers qualify.</typeparam>
     /// <typeparam name="TValue">The raw value type.</typeparam>
@@ -174,8 +182,7 @@ public static partial class LuminPackMarshal
     public static bool TryPopulateRawDictionary<TKey, TValue>(scoped ReadOnlySpan<byte> payload, DictionaryView<TKey, TValue> view, int count)
         where TKey : unmanaged where TValue : unmanaged
     {
-        if (typeof(TKey) != typeof(int) && typeof(TKey) != typeof(uint) && typeof(TKey) != typeof(long) && typeof(TKey) != typeof(ulong) &&
-            typeof(TKey) != typeof(short) && typeof(TKey) != typeof(ushort) && typeof(TKey) != typeof(byte) && typeof(TKey) != typeof(sbyte))
+        if (!IsFixedInteger<TKey>())
             return false;
         return typeof(TValue) != typeof(bool) && Unsafe.SizeOf<TValue>() <= 16 && CanPopulateDictionaryEntries<TKey, TValue>() &&
             !UsesLegacyHashTableFreeEntryEncoding && LuminCollectionLayouts.DictionaryLayout.FastMod >= 0 && PopulateIntegerPairs(payload, view, count);

@@ -178,26 +178,29 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 });
     }
 
-    /// <summary>Checks the optional value-only commit for a staged string-key dictionary.</summary>
+    /// <summary>Checks the optional value-only commit for a staged string or integer dictionary.</summary>
     /// <param name="compilation">The consuming project's Core and framework references.</param>
     /// <param name="dictionary">The open framework dictionary definition.</param>
+    /// <param name="integer">Whether the key is a fixed-width integer.</param>
     /// <returns>Whether Core can accept an arbitrary value type and its complete staged pair array.</returns>
-    internal static bool HasStableStringKeyCommit(Compilation compilation, INamedTypeSymbol dictionary)
+    internal static bool HasStableKeyCommit(Compilation compilation, INamedTypeSymbol dictionary, bool integer = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
         if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || pair is null)
             return false;
 
-        var key = compilation.GetSpecialType(SpecialType.System_String);
-        return owner.GetMembers("TryCommitStableStringKeys").OfType<IMethodSymbol>().Any(method =>
+        string name = integer ? "TryCommitStableIntegerKeys" : "TryCommitStableStringKeys";
+        return owner.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
         {
-            if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1,
-                    ReturnsByRef: false, ReturnsByRefReadonly: false, Parameters.Length: 3 } ||
-                method.ReturnType.SpecialType != SpecialType.System_Boolean)
+            if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
+                    ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } ||
+                method.Arity != (integer ? 2 : 1) ||
+                integer && method.TypeParameters[0] is not { HasUnmanagedTypeConstraint: true, ConstraintTypes.Length: 0 })
                 return false;
 
-            var value = method.TypeParameters[0];
+            ITypeSymbol key = integer ? method.TypeParameters[0] : compilation.GetSpecialType(SpecialType.System_String);
+            var value = method.TypeParameters[method.Arity - 1];
             return !value.HasReferenceTypeConstraint && !value.HasValueTypeConstraint && !value.HasNotNullConstraint &&
                 !value.HasConstructorConstraint && value.ConstraintTypes.IsEmpty &&
                 method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
