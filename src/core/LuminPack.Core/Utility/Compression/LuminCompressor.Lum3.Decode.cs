@@ -54,8 +54,12 @@ public static partial class LuminCompressor
                 var masks = new byte[16 * 32];
                 ref byte first = ref LuminPackMarshal.GetArrayDataReference(masks);
                 for (int distance = 1; distance < 16; distance++)
+                {
+                    // Distance zero is invalid. Reuse its row for the first period multiple at least 16.
+                    At(ref first, distance) = (byte)((15 / distance + 1) * distance);
                     for (int i = 0; i < 32; i++)
                         At(ref first, distance * 32 + i) = (byte)(16 - distance + i % distance);
+                }
                 return masks;
             }
         }
@@ -64,18 +68,19 @@ public static partial class LuminCompressor
         /// <param name="target">The destination range.</param>
         /// <param name="distance">The backward match distance.</param>
         /// <param name="length">The number of bytes to reproduce.</param>
+        /// <param name="masks">The repeat table used only by the SIMD short-distance path.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ShufflePeriod(ref byte target, int distance, int length)
+        private static void ShufflePeriod(ref byte target, int distance, int length, ref byte masks)
         {
             var seed = Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Subtract(ref target, 16));
-            ref byte index = ref At(ref LuminPackMarshal.GetArrayDataReference(Repeat.Indices), distance * 32);
+            ref byte index = ref At(ref masks, distance * 32);
             var low = Unsafe.ReadUnaligned<Vector128<byte>>(ref index);
             var high = Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref index, 16));
             Unsafe.WriteUnaligned(ref target, Vector128.Shuffle(seed, low));
             Unsafe.WriteUnaligned(ref At(ref target, 16), Vector128.Shuffle(seed, high));
             if (length > 32)
             {
-                int step = (15 / distance + 1) * distance;
+                int step = At(ref masks, distance);
                 for (int i = 32; i < length; i += 16)
                     Move16(ref At(ref target, i), ref At(ref target, i - step));
             }
@@ -87,8 +92,9 @@ public static partial class LuminCompressor
         /// <param name="pos">The position of the next output byte.</param>
         /// <param name="distance">The backward match distance.</param>
         /// <param name="length">The number of bytes to reproduce.</param>
+        /// <param name="masks">The repeat table used only by the SIMD short-distance path.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Expand(ref byte output, int pos, int distance, int length)
+        private static void Expand(ref byte output, int pos, int distance, int length, ref byte masks)
         {
             ref byte target = ref At(ref output, pos);
             ref byte from = ref Unsafe.Subtract(ref target, (nint)(uint)distance);
@@ -104,7 +110,7 @@ public static partial class LuminCompressor
             }
 #if NET8_0_OR_GREATER
             else if (Unsafe.SizeOf<IntPtr>() == 8 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported) && pos >= 16)
-                ShufflePeriod(ref target, distance, length);
+                ShufflePeriod(ref target, distance, length, ref masks);
 #endif
             else
                 CopyMatch(ref target, ref from, length, distance);
@@ -119,10 +125,11 @@ public static partial class LuminCompressor
         /// <param name="p">The current byte position.</param>
         /// <param name="dst">The first destination byte.</param>
         /// <param name="t">The current output cursor.</param>
+        /// <param name="masks">The repeat table used only by the SIMD short-distance path.</param>
         /// <param name="check">Whether to verify the candidate before advancing.</param>
         /// <returns>True when both cursors advanced without an extended length.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool Step<T>(uint word, ref byte src, ref int p, ref byte dst, ref int t, bool check = true) where T : struct
+        private static bool Step<T>(uint word, ref byte src, ref int p, ref byte dst, ref int t, ref byte masks, bool check = true) where T : struct
         {
             int literals, length, distance;
             int data = p;
@@ -184,7 +191,7 @@ public static partial class LuminCompressor
                     Move16(ref At(ref dst, t + j), ref At(ref src, data + j));
             }
             p = data + literals;
-            Expand(ref dst, t + literals, distance, length);
+            Expand(ref dst, t + literals, distance, length, ref masks);
             t += literals + length;
             return true;
         }
@@ -217,6 +224,12 @@ public static partial class LuminCompressor
             int end = command - bytes, p = 0, t = 0;
             ref byte src = ref MemoryMarshal.GetReference(input);
             ref byte dst = ref MemoryMarshal.GetReference(output);
+            // Resolve the shuffle table once per block, outside the unrolled steps.
+            ref byte masks = ref MemoryMarshal.GetReference(ReadOnlySpan<byte>.Empty);
+#if NET8_0_OR_GREATER
+            if (Unsafe.SizeOf<IntPtr>() == 8 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported) && !inspect)
+                masks = ref LuminPackMarshal.GetArrayDataReference(Repeat.Indices);
+#endif
             // Two narrow commands consume at most 2*(261+3) bytes and emit at most 2*(261+275).
             // Split and wide commands stay within the larger bound below.
             while (command > end)
@@ -229,16 +242,16 @@ public static partial class LuminCompressor
                     {
                         uint a = U32(ref src, command - 4), b = U32(ref src, command - 8);
                         uint c = U32(ref src, command - 12), d = U32(ref src, command - 16);
-                        if (!Step<T>(a, ref src, ref p, ref dst, ref t, false))
+                        if (!Step<T>(a, ref src, ref p, ref dst, ref t, ref masks, false))
                             goto Tail;
                         command -= 4;
-                        if (!Step<T>(b, ref src, ref p, ref dst, ref t, false))
+                        if (!Step<T>(b, ref src, ref p, ref dst, ref t, ref masks, false))
                             goto Tail;
                         command -= 4;
-                        if (!Step<T>(c, ref src, ref p, ref dst, ref t, false))
+                        if (!Step<T>(c, ref src, ref p, ref dst, ref t, ref masks, false))
                             goto Tail;
                         command -= 4;
-                        if (!Step<T>(d, ref src, ref p, ref dst, ref t, false))
+                        if (!Step<T>(d, ref src, ref p, ref dst, ref t, ref masks, false))
                             goto Tail;
                         command -= 4;
                     }
@@ -246,10 +259,10 @@ public static partial class LuminCompressor
                 while (!inspect && (!wide || t < 65536) && ((command - end >= 2 * stride) & (end - p >= 2 * 271 + 31) & (n - t >= 2 * 542 + 31)))
                 {
                     uint first = U32(ref src, command - 4), second = U32(ref src, command - stride - 4);
-                    if (!Step<T>(first, ref src, ref p, ref dst, ref t))
+                    if (!Step<T>(first, ref src, ref p, ref dst, ref t, ref masks))
                         break;
                     command -= stride;
-                    if (!Step<T>(second, ref src, ref p, ref dst, ref t))
+                    if (!Step<T>(second, ref src, ref p, ref dst, ref t, ref masks))
                         break;
                     command -= stride;
                 }
@@ -276,8 +289,23 @@ public static partial class LuminCompressor
                     ThrowInvalidData();
                 if (!inspect)
                 {
-                    LuminPackMarshal.CopyBlockUnaligned(ref At(ref dst, t), ref At(ref src, p), (uint)literals);
-                    CopyMatch(ref At(ref dst, t + literals), ref At(ref dst, t + literals - distance), length, distance);
+                    int pos = t + literals;
+#if NET8_0_OR_GREATER
+                    // Tail commands lack the batch reservation. Check the input and
+                    // output windows separately before issuing either widened copy.
+                    if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated
+                        && literals <= 16 && end - p >= 16 && n - t >= 16)
+                        Move16(ref At(ref dst, t), ref At(ref src, p));
+                    else
+#endif
+                        LuminPackMarshal.CopyBlockUnaligned(ref At(ref dst, t), ref At(ref src, p), (uint)literals);
+#if NET8_0_OR_GREATER
+                    if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated
+                        && length <= 258 && n - pos - length >= 31)
+                        Expand(ref dst, pos, distance, length, ref masks);
+                    else
+#endif
+                        CopyMatch(ref At(ref dst, pos), ref At(ref dst, pos - distance), length, distance);
                 }
                 t += literals + length;
                 p += literals;

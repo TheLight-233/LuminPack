@@ -55,19 +55,27 @@ public static partial class LuminCompressor
             return distance;
         }
 
-        /// <summary>Writes an extension, escaping the complete value at 255.</summary>
-        /// <param name="output">The destination for the encoded or restored bytes.</param>
-        /// <param name="cursor">The next free byte in the data stream.</param>
-        /// <param name="value">The value to encode or inspect.</param>
+        /// <summary>Returns the inline code and emits only the bytes that do not fit in it.</summary>
+        /// <param name="output">The first byte of the block with room for both extensions.</param>
+        /// <param name="cursor">The next free byte in the literal stream.</param>
+        /// <param name="value">The nonnegative length after subtracting the profile bias.</param>
+        /// <param name="limit">The reserved extension code for this field.</param>
+        /// <returns>The length code stored in the command.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteLength(ref byte output, ref int cursor, int value)
+        private static int WriteLength(ref byte output, ref int cursor, int value, int limit)
         {
-            At(ref output, cursor++) = (byte)Math.Min(value, 255);
-            if (value >= 255)
+            if (value < limit)
+                return value;
+            int extra = value - limit;
+            if (extra < 255)
+                At(ref output, cursor++) = (byte)extra;
+            else
             {
-                W32(ref output, cursor, (uint)value);
+                At(ref output, cursor++) = 255;
+                W32(ref output, cursor, (uint)extra);
                 cursor += 4;
             }
+            return limit;
         }
 
         /// <summary>Builds literal data forward and fixed-width commands backward in one scratch span.</summary>
@@ -153,8 +161,21 @@ public static partial class LuminCompressor
             Found:
                 int match = p - distance;
                 ulong diff = U64(ref s, p + 4) ^ U64(ref s, match + 4);
-                int length = diff != 0 ? 4 + TrailingZeroBytes(diff) :
-                    12 + ExtendMatch(ref At(ref s, p + 12), ref At(ref s, match + 12), ref At(ref s, n - 5));
+                int length;
+                if (diff != 0)
+                    length = 4 + TrailingZeroBytes(diff);
+#if NET8_0_OR_GREATER
+                else if (p <= n - 25)
+                {
+                    // The second word fits before the five mandatory trailing bytes.
+                    // Keep the Burst count hook at its existing start on .NET Standard.
+                    diff = U64(ref s, p + 12) ^ U64(ref s, match + 12);
+                    length = diff != 0 ? 12 + TrailingZeroBytes(diff) :
+                        20 + ExtendMatch(ref At(ref s, p + 20), ref At(ref s, match + 20), ref At(ref s, n - 5));
+                }
+#endif
+                else
+                    length = 12 + ExtendMatch(ref At(ref s, p + 12), ref At(ref s, match + 12), ref At(ref s, n - 5));
                 while (p > anchor && match > 0 && At(ref s, p - 1) == At(ref s, match - 1))
                 {
                     p--;
@@ -163,7 +184,7 @@ public static partial class LuminCompressor
                 }
                 int literals = p - anchor;
                 // Reserve the two longest extensions, the command and a complete literal vector.
-                if (command - data < (long)literals + (wide || narrow ? 32 : 24))
+                if (literals > command - data - (wide || narrow ? 32 : 24))
                     return 0;
                 if (narrow)
                 {
@@ -174,37 +195,30 @@ public static partial class LuminCompressor
                     }
                     int high = (distance - 1) >> 8;
                     int extra = high != 0 ? 1 : 0;
-                    int bits = ((distance - 1) & 255) | (Math.Min(literals, 7) << 8)
-                        | (Math.Min(length - 6, 15) << 11) | (extra << 15);
-                    command -= 2;
-                    BinaryPrimitives.WriteUInt16LittleEndian(output.Slice(command), (ushort)bits);
                     At(ref dst, data) = (byte)high;
                     data += extra;
-                    if (literals >= 7)
-                        WriteLength(ref dst, ref data, literals - 7);
-                    if (length >= 21)
-                        WriteLength(ref dst, ref data, length - 21);
+                    int literalCode = WriteLength(ref dst, ref data, literals, 7);
+                    int matchCode = WriteLength(ref dst, ref data, length - 6, 15);
+                    ushort bits = (ushort)(((distance - 1) & 255) | (literalCode << 8)
+                        | (matchCode << 11) | (extra << 15));
+                    command -= 2;
+                    Unsafe.WriteUnaligned(ref At(ref dst, command),
+                        BitConverter.IsLittleEndian ? bits : BinaryPrimitives.ReverseEndianness(bits));
                 }
                 else if (wide)
                 {
                     command -= 4;
-                    W32(ref dst, command, (uint)((distance - 1) | (Math.Min(literals, 255) << 16)
-                        | (Math.Min(length - 4, 255) << 24)));
-                    if (literals >= 255)
-                        WriteLength(ref dst, ref data, literals - 255);
-                    if (length >= 259)
-                        WriteLength(ref dst, ref data, length - 259);
+                    int literalCode = WriteLength(ref dst, ref data, literals, 255);
+                    int matchCode = WriteLength(ref dst, ref data, length - 4, 255);
+                    W32(ref dst, command, (uint)((distance - 1) | (literalCode << 16) | (matchCode << 24)));
                 }
                 else
                 {
-                    int matchCode = Math.Min(length - 4, 15) << 4;
-                    int tag = Math.Min(literals, 15) | matchCode;
+                    int literalCode = WriteLength(ref dst, ref data, literals, 15);
+                    int matchCode = WriteLength(ref dst, ref data, length - 4, 15);
+                    int tag = literalCode | (matchCode << 4);
                     command -= 3;
                     W32(ref dst, command - 1, ((uint)tag << 8) | ((uint)distance << 16));
-                    if (literals >= 15)
-                        WriteLength(ref dst, ref data, literals - 15);
-                    if (length >= 19)
-                        WriteLength(ref dst, ref data, length - 19);
                 }
                 if (literals <= 16)
                     Move16(ref At(ref dst, data), ref At(ref s, anchor));

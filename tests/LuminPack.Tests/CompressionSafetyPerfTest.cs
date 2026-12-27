@@ -12,6 +12,7 @@ internal static class CompressionSafetyPerfTest
     public static void Run(List<string> results)
     {
         RunCase(results, nameof(TurboFrames), TurboFrames);
+        RunCase(results, nameof(Lum3ShortDistanceTails), Lum3ShortDistanceTails);
         RunCase(results, nameof(TurboEntropyTables), TurboEntropyTables);
         RunCase(results, nameof(TurboHuffmanLaneBoundaries), TurboHuffmanLaneBoundaries);
         RunCase(results, nameof(TurboMixedCommandPlanes), TurboMixedCommandPlanes);
@@ -75,6 +76,47 @@ internal static class CompressionSafetyPerfTest
                 if (profile == LuminCompression.Turbo)
                     Assert(frame.AsSpan().SequenceEqual(LuminCompressor.Compress(raw)), "Turbo must be the default.");
             }
+        }
+    }
+
+    /// <summary>Checks single-command tails on both sides of the widened match copy limits.</summary>
+    private static void Lum3ShortDistanceTails()
+    {
+        foreach (int tail in new[] { 5, 30, 31, 32 })
+        foreach (int length in new[] { 31, 32, 33, 65, 258, 259 })
+        {
+            const int prefix = 16;
+            int size = prefix + length + tail;
+            // A split command stores both length extensions before its literal data.
+            int command = 11 + prefix + tail;
+            byte[] frame = new byte[command + 7];
+            "LUM3"u8.CopyTo(frame);
+            WireBytes.WriteInt32LittleEndian(frame.AsSpan(4), size);
+            frame[8] = 1;
+            frame[9] = prefix - 15;
+            frame[10] = (byte)(length - 19);
+            "abcdefghijklmnop"u8.CopyTo(frame.AsSpan(11));
+            frame.AsSpan(11 + prefix, tail).Fill(0xE1);
+            frame[command] = 0xFF;
+            frame[command + 3] = 3;
+
+            byte[] expected = new byte[size];
+            frame.AsSpan(11, prefix).CopyTo(expected);
+            expected.AsSpan(size - tail).Fill(0xE1);
+            byte[] guarded = new byte[size + 64];
+            for (int distance = 1; distance <= prefix; distance++)
+            {
+                frame[command + 1] = (byte)distance;
+                for (int i = prefix; i < size - tail; i++)
+                    expected[i] = expected[i - distance];
+                guarded.AsSpan().Fill(0xDB);
+                Assert(LuminCompressor.Decompress(frame, guarded.AsSpan(17, size)) == size &&
+                    guarded.AsSpan(17, size).SequenceEqual(expected), "Short-distance match changed.");
+                Assert(guarded.AsSpan(0, 17).IndexOfAnyExcept((byte)0xDB) < 0 &&
+                    guarded.AsSpan(17 + size).IndexOfAnyExcept((byte)0xDB) < 0, "Match overran its destination.");
+            }
+            frame[command + 1] = prefix + 1;
+            ExpectInvalidFrame(frame, "Tail match preceded its available history.");
         }
     }
 
