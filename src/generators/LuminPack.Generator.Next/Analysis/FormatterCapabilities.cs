@@ -29,6 +29,8 @@ internal static class FormatterCapabilities
                 var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(array.ElementType);
                 if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span))
                     result.Add("ReadJsonStringRun");
+                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span, existing: true))
+                    result.Add("ReadExistingJsonStrings");
                 if (FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", array.ElementType))
                     result.Add("WriteJsonStringRun");
             }
@@ -60,6 +62,8 @@ internal static class FormatterCapabilities
         {
             if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named))
                 result.Add("ReadJsonStringRun");
+            if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named, existing: true, indexed: true))
+                result.Add("ReadExistingJsonStrings");
             if (FormatterRuntimeTraits.HasStrictJsonProfile(compilation) && FormatterRuntimeTraits.HasJsonWriterOwner(compilation) &&
                 FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", named.TypeArguments[0]))
                 result.Add("WriteJsonStringRun");

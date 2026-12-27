@@ -14,7 +14,7 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
-    /// <summary>Reads consecutive UTF-8 strings into uninitialized array staging slots.</summary>
+    /// <summary>Reads consecutive strings into uninitialized array staging slots.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="items">Unused slots in the current lease.</param>
     /// <returns>The completed prefix length, or zero with the selected token unchanged.</returns>
@@ -23,7 +23,7 @@ public ref partial struct LuminPackJsonReader
     public int ReadFreshStringRun<TOptions>(scoped Span<string> items) where TOptions : struct, ILuminPackOptions =>
         ReadFreshStringRunCore<TOptions>(items, null);
 
-    /// <summary>Appends consecutive UTF-8 strings after all reusable list slots.</summary>
+    /// <summary>Appends consecutive strings after all reusable list slots.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="items">The active list destination.</param>
     /// <returns>The number appended, or zero with the selected token unchanged.</returns>
@@ -32,7 +32,7 @@ public ref partial struct LuminPackJsonReader
     public int ReadFreshStringRun<TOptions>(List<string> items) where TOptions : struct, ILuminPackOptions =>
         ReadFreshStringRunCore<TOptions>(default, items);
 
-    /// <summary>Combines strict string scanning with the adjacent comma and opening quote check.</summary>
+    /// <summary>Combines string scanning with the adjacent comma and opening quote check.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="items">The available staging span when reading an array.</param>
     /// <param name="append">The list to extend instead of filling a span.</param>
@@ -41,6 +41,8 @@ public ref partial struct LuminPackJsonReader
     private int ReadFreshStringRunCore<TOptions>(scoped Span<string> items, List<string>? append)
         where TOptions : struct, ILuminPackOptions
     {
+        if (CanUseUtf16Runs<TOptions>())
+            return ReadUtf16Run<TOptions>(items, append, -1);
         if (!UseUtf8StringScan || !BitConverter.IsLittleEndian || !IsBuiltInStrictJson<TOptions>() ||
             default(TOptions).JsonByteCount(1) != 1 || CurrentTokenType != JsonTokenType.String ||
             GrammarState != JsonStateAfterValue || Depth <= 0 || IsCurrentContainerObject() || (append == null && items.IsEmpty))
@@ -280,6 +282,130 @@ public ref partial struct LuminPackJsonReader
         if (consumed != 0)
             Advance(consumed);
         return count;
+    }
+
+    /// <summary>Reads adjacent strings into initialized slots, retaining each equal string reference.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="items">The remaining initialized slots of the current array.</param>
+    /// <returns>The completed prefix length, or zero with the selected token unchanged.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int ReadExistingStringRun<TOptions>(scoped Span<string> items) where TOptions : struct, ILuminPackOptions =>
+        CanUseUtf16Runs<TOptions>() ? ReadUtf16Run<TOptions>(items, null, 0) : 0;
+
+    /// <summary>Replaces a list prefix with the same indexer updates as individual reads.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="items">The list with reusable strings.</param>
+    /// <param name="index">The first existing slot to replace.</param>
+    /// <returns>The number replaced, or zero with the selected token unchanged.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int ReadExistingStringRun<TOptions>(List<string> items, int index) where TOptions : struct, ILuminPackOptions =>
+        CanUseUtf16Runs<TOptions>() && CurrentTokenType == JsonTokenType.String && items != null && (uint)index < (uint)items.Count ?
+            ReadUtf16Run<TOptions>(CollectionsMarshal.AsSpan(items).Slice(index), items, index) : 0;
+
+    /// <summary>Restricts native string runs to known codecs with no observable profile calls.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <returns>Whether the reader can validate a UTF-16 run directly.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool CanUseUtf16Runs<TOptions>() where TOptions : struct, ILuminPackOptions =>
+        Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian &&
+        (CanStageCollection<TOptions>(includeTokens: true) || IsBuiltInStrictJson<TOptions>()) &&
+        default(TOptions).JsonByteCount(1) == sizeof(char);
+
+    /// <summary>Consumes adjacent quoted literals and leaves the first unmatched separator for the grammar reader.</summary>
+    /// <typeparam name="TOptions">The admitted UTF-16 profile.</typeparam>
+    /// <param name="items">The bounded destination slots, or an empty span for a growing list.</param>
+    /// <param name="list">The list to update through its indexer or Add, or null for array slots.</param>
+    /// <param name="index">The first reusable index, or minus one when no previous string may be observed.</param>
+    /// <returns>The completed prefix length, or zero without consuming input.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private int ReadUtf16Run<TOptions>(scoped Span<string> items, List<string>? list, int index)
+        where TOptions : struct, ILuminPackOptions
+    {
+        const uint CommaAndQuote = 0x0022002Cu;
+        const uint CommaAndN = 0x006E002Cu;
+        const ulong NullLiteral = 0x006C006C0075006EUL;
+        if (CurrentTokenType != JsonTokenType.String || (IsBuiltInStrictJson<TOptions>() && GrammarState != JsonStateAfterValue) ||
+            Depth <= 0 || IsCurrentContainerObject() || (list == null && items.IsEmpty))
+            return 0;
+        long remaining = Remaining;
+        if (remaining < 2 * sizeof(char) || remaining > Buffer.Length || Unsafe.ReadUnaligned<ushort>(ref Current) != '"')
+            return 0;
+        // Exclude an incomplete code unit. The grammar reader still sees the original byte count.
+        int available = (int)(remaining >> 1);
+        ref char first = ref Unsafe.As<byte, char>(ref Current);
+        int limit = list != null && index < 0 ? int.MaxValue : items.Length;
+        int offset = 1, consumed = 0, count = 0;
+        while (true)
+        {
+            ref char text = ref Unsafe.Add(ref first, offset);
+            int length = LuminPackJsonStringScan.Utf16Stop(ref text, available - offset);
+            if (length < 0)
+                break;
+            char stop = Unsafe.Add(ref text, length);
+            ReadOnlySpan<char> literal;
+            if (stop == '"')
+            {
+                literal = MemoryMarshal.CreateReadOnlySpan(ref text, length);
+                consumed = offset + length + 1;
+            }
+            else if (count == 0 && stop == '\\')
+            {
+                // Resume the ordinary decoder at the known escape only for the selected token.
+                // A later escape leaves the already completed prefix visible to the caller first.
+                Advance(sizeof(char));
+                int start = Position;
+                literal = ReadStringUtf16Escaped<TOptions>(start, start + length * sizeof(char), true);
+            }
+            else
+                break;
+            string? previous = index < 0 ? null : items[count];
+            string value = previous != null && literal.SequenceEqual(previous.AsSpan()) ? previous : new string(literal);
+            StoreRunSlot(items, list, index, count++, value);
+            if (consumed == 0)
+                break;
+            // A literal may be followed by another opening quote or by a complete null token.
+            // Leave whitespace, an incomplete separator or an uncertain delimiter to the grammar reader.
+            uint adjacent = 0;
+            while (count < limit && available - consumed >= 3)
+            {
+                ref char separator = ref Unsafe.Add(ref first, consumed);
+                adjacent = Unsafe.ReadUnaligned<uint>(ref Unsafe.As<char, byte>(ref separator));
+                if (adjacent != CommaAndN || available - consumed < 6 ||
+                    Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref separator, 1))) != NullLiteral ||
+                    Unsafe.Add(ref separator, 5) is not (',' or ']'))
+                    break;
+                GrammarState = JsonStateAfterValue;
+                StoreRunSlot(items, list, index, count++, null!);
+                consumed += 5;
+            }
+            if (adjacent != CommaAndQuote)
+                break;
+            offset = consumed + 2;
+        }
+        if (consumed != 0)
+            Advance(consumed * sizeof(char));
+        if (count != 0)
+            CompleteValue();
+        return count;
+    }
+
+    /// <summary>Applies one checked slot update without changing list version or growth semantics.</summary>
+    /// <param name="items">The array destination when no list was supplied.</param>
+    /// <param name="list">The list to refill or append to, if present.</param>
+    /// <param name="index">The initial list index, or minus one for fresh storage.</param>
+    /// <param name="count">The number of completed entries in this run.</param>
+    /// <param name="value">The next decoded value, including JSON null.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreRunSlot(scoped Span<string> items, List<string>? list, int index, int count, string value)
+    {
+        if (list == null)
+            items[count] = value;
+        else if (index < 0)
+            list.Add(value);
+        else
+            list[index + count] = value;
     }
 }
 #endif

@@ -125,15 +125,6 @@ public ref partial struct LuminPackJsonWriter
         return written + value.Length - start;
     }
 
-    /// <summary>Labels the exact lanes that require JSON escaping.</summary>
-    /// <param name="block">Eight in-range code units.</param>
-    /// <returns>All bits set in each exceptional lane.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<ushort> Utf16EscapeLanes(Vector128<ushort> block) =>
-        Vector128.LessThan(block, Vector128.Create((ushort)32)) |
-        Vector128.Equals(block, Vector128.Create((ushort)Quote)) |
-        Vector128.Equals(block, Vector128.Create((ushort)Backslash));
-
     /// <summary>Checks overlapping, bounded ends before copying any of the loaded characters.</summary>
     /// <param name="value">At most 32 characters of an immutable string.</param>
     /// <param name="destination">The beginning of a window large enough for the literal.</param>
@@ -168,14 +159,14 @@ public ref partial struct LuminPackJsonWriter
         nuint tail = (nuint)(uint)(length - 8);
         var first = Vector128.LoadUnsafe(ref from);
         var last = Vector128.LoadUnsafe(ref from, tail);
-        var left = Utf16EscapeLanes(first);
-        var right = Utf16EscapeLanes(last);
+        var left = LuminPackJsonStringScan.Utf16SpecialLanes(first);
+        var right = LuminPackJsonStringScan.Utf16SpecialLanes(last);
         if (length > 16)
         {
             var second = Vector128.LoadUnsafe(ref from, 8);
             var penultimate = Vector128.LoadUnsafe(ref from, tail - 8);
-            var innerLeft = Utf16EscapeLanes(second);
-            var innerRight = Utf16EscapeLanes(penultimate);
+            var innerLeft = LuminPackJsonStringScan.Utf16SpecialLanes(second);
+            var innerRight = LuminPackJsonStringScan.Utf16SpecialLanes(penultimate);
             if ((left | right | innerLeft | innerRight) != Vector128<ushort>.Zero)
                 return left.ExtractMostSignificantBits() | (right.ExtractMostSignificantBits() << (int)tail) |
                     (innerLeft.ExtractMostSignificantBits() << 8) | (innerRight.ExtractMostSignificantBits() << ((int)tail - 8));

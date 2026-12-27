@@ -639,14 +639,20 @@ internal static class FormatterRuntimeTraits
     /// <summary>Checks one exact string run overload on the referenced JSON reader.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="destination">The closed staging span or list type.</param>
+    /// <param name="existing">Whether the reader must keep equal strings in initialized slots.</param>
+    /// <param name="indexed">Whether the list loop supplies an initial index.</param>
     /// <returns>Whether the reader accepts that destination and returns the completed count.</returns>
-    internal static bool HasJsonStringRunReader(Compilation compilation, INamedTypeSymbol? destination)
+    internal static bool HasJsonStringRunReader(Compilation compilation, INamedTypeSymbol? destination,
+        bool existing = false, bool indexed = false)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
-        return options != null && destination != null && reader?.GetMembers("ReadFreshStringRun").OfType<IMethodSymbol>().Any(method =>
+        string operation = existing ? "ReadExistingStringRun" : "ReadFreshStringRun";
+        return options != null && destination != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
-                ReturnType.SpecialType: SpecialType.System_Int32, Parameters.Length: 1 } &&
+                ReturnType.SpecialType: SpecialType.System_Int32 } &&
+            method.Parameters.Length == (indexed ? 2 : 1) &&
+            (!indexed || method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 }) &&
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
             method.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, destination)) == true;

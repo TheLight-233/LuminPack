@@ -57,6 +57,8 @@ internal static class LuminPackJsonStringScan
     internal static int IndexOfSpecial(ReadOnlySpan<char> input)
     {
 #if NET8_0_OR_GREATER
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            return Utf16Stop(ref MemoryMarshal.GetReference(input), input.Length);
         if (Vector128.IsHardwareAccelerated && input.Length < 8)
             return input.IndexOfAny(LuminPackJsonWriter.StringEscapeCharacters);
         // A reader window often contains many tokens. Test the nearby units
@@ -193,4 +195,47 @@ internal static class LuminPackJsonStringScan
         }
         return i;
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Labels the exact lanes that require JSON escaping.</summary>
+    /// <param name="block">Eight in-range code units.</param>
+    /// <returns>All bits set in each exceptional lane.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Vector128<ushort> Utf16SpecialLanes(Vector128<ushort> block) =>
+        Vector128.LessThan(block, Vector128.Create((ushort)32)) |
+        Vector128.Equals(block, Vector128.Create((ushort)LuminPackJsonWriter.Quote)) |
+        Vector128.Equals(block, Vector128.Create((ushort)LuminPackJsonWriter.Backslash));
+
+    /// <summary>Locates a UTF-16 delimiter, escape or control in a bounded accelerated window.</summary>
+    /// <param name="start">The first code unit in the window.</param>
+    /// <param name="length">The number of complete code units available.</param>
+    /// <returns>The first special offset, or minus one when all code units are literal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int Utf16Stop(ref char start, int length)
+    {
+        int index = 0;
+        ref ushort from = ref Unsafe.As<char, ushort>(ref start);
+        for (; index <= length - 8; index += 8)
+        {
+            var data = Vector128.LoadUnsafe(ref from, (nuint)(uint)index);
+            var mask = Utf16SpecialLanes(data);
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                // Each comparison produces all zeroes or all ones. Keep one byte per lane.
+                ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(mask, 8).AsUInt64().ToScalar();
+                if (flags != 0)
+                    return index + (BitOperations.TrailingZeroCount(flags) >> 3);
+            }
+            else if (mask != Vector128<ushort>.Zero)
+                return index + BitOperations.TrailingZeroCount(mask.ExtractMostSignificantBits());
+        }
+        for (; index < length; index++)
+        {
+            char c = Unsafe.Add(ref start, index);
+            if (c < ' ' || c is '"' or '\\')
+                return index;
+        }
+        return -1;
+    }
+#endif
 }

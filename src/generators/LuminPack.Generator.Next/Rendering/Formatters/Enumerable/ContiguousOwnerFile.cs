@@ -925,6 +925,12 @@ internal static class ContiguousOwnerFile
             if (json)
             {
                 w.Line("reader.Read<TLuminProfile>();");
+                if (shape == ContiguousShape.Array && element.Type == "string" && model.Supports("ReadExistingJsonStrings"))
+                {
+                    w.Line("int taken = reader.ReadExistingStringRun<TLuminProfile>(items.Slice(index));");
+                    // The loop increment accounts for the last completed slot.
+                    w.Line("if (taken != 0) { index += taken - 1; continue; }");
+                }
                 if (element.Definition == FormatterDefinitions.Scalar)
                     JsonIntegerRunReader.RejectNestedNumber(w, element.Type);
                 if (shape == ContiguousShape.ArraySegment && element.Definition == FormatterDefinitions.Scalar &&
