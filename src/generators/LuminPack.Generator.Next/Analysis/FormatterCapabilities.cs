@@ -1209,8 +1209,8 @@ internal static class FormatterCapabilities
                 if (FormatterConcurrentTraits.HasStringMapReader(compilation, frozenBuilder, prepared: true))
                     result.Add("ReadPreparedFrozenMap");
                 if (named.TypeArguments[1].SpecialType is not (SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
-                    FormatterConcurrentTraits.HasJsonStringMapReader(compilation, frozenBuilder, prepared: true))
-                    result.Add("PreparedJsonStringMap");
+                    FormatterConcurrentTraits.HasJsonStringMapReader(compilation, frozenBuilder, frozen: true))
+                    result.Add("PreparedFrozenJsonMap");
             }
             if (definition == "System.Collections.Frozen.FrozenDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
                 named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } frozenRecord &&

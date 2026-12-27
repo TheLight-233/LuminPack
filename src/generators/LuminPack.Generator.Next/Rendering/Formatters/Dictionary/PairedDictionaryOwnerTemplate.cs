@@ -1511,7 +1511,8 @@ internal static class PairedDictionaryOwnerTemplate
                     {
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
-                        bool prepared = key == "string" && context.UsesRawOrStringEntries && context.Supports("PreparedJsonStringMap");
+                        bool prepared = key == "string" && context.UsesRawOrStringEntries &&
+                            context.Supports(ordered ? "PreparedFrozenJsonMap" : "PreparedJsonStringMap");
                         if (context.PreparedJsonPayloadMap)
                         {
                             // A short document cannot amortize preparing the object reader and the private key index.
@@ -1522,16 +1523,16 @@ internal static class PairedDictionaryOwnerTemplate
                         }
                         else if (prepared)
                         {
-                            string call = "global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
-                                ", TLuminProfile>(ref reader, staged, true)";
                             if (ordered)
                             {
-                                w.Line("if (!matching && " + call + ")");
+                                w.Line("if (!matching && global::LuminPack.Code.LuminPackMarshal.TryReadPreparedFrozenJsonMap<" +
+                                    value + ", TLuminProfile>(ref reader, staged))");
                                 w.Indented(() => w.Line("frozenIndex = staged.Count;"));
                                 w.Line("else");
                             }
                             else
-                                w.Line("if (!" + call + ")");
+                                w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
+                                    ", TLuminProfile>(ref reader, staged, true))");
                             w.Open();
                         }
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,

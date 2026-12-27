@@ -20,7 +20,30 @@ public static partial class LuminPackMarshal
     /// <returns>True on completion, or false before reading any property.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static bool TryReadPreparedJsonStringMap<TValue, TOptions>(scoped ref LuminPackJsonReader reader,
-        Dictionary<string, TValue> map, bool rejectDuplicates) where TOptions : struct, ILuminPackOptions
+        Dictionary<string, TValue> map, bool rejectDuplicates) where TOptions : struct, ILuminPackOptions =>
+        TryBuildJsonStringMap<TValue, TOptions>(ref reader, map, rejectDuplicates, requireValueHead: false);
+
+    /// <summary>Builds a frozen dictionary's temporary map with its original property token checks.</summary>
+    /// <typeparam name="TValue">The generated string or primitive value type.</typeparam>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The reader on the opening delimiter.</param>
+    /// <param name="map">The exclusive mutable builder.</param>
+    /// <returns>True on completion, or false before reading any property.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryReadPreparedFrozenJsonMap<TValue, TOptions>(scoped ref LuminPackJsonReader reader,
+        Dictionary<string, TValue> map) where TOptions : struct, ILuminPackOptions =>
+        TryBuildJsonStringMap<TValue, TOptions>(ref reader, map, rejectDuplicates: true, requireValueHead: true);
+
+    /// <summary>Populates a prepared map using its owner's duplicate and property selection rules.</summary>
+    /// <typeparam name="TValue">The generated string or primitive value type.</typeparam>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The reader on the opening delimiter.</param>
+    /// <param name="map">The empty dictionary created by the generated owner.</param>
+    /// <param name="rejectDuplicates">Whether the owner uses Add instead of the indexer.</param>
+    /// <param name="requireValueHead">Whether an unrecognized value must leave the colon for tokenization.</param>
+    /// <returns>True on completion, or false before reading any property.</returns>
+    private static bool TryBuildJsonStringMap<TValue, TOptions>(scoped ref LuminPackJsonReader reader,
+        Dictionary<string, TValue> map, bool rejectDuplicates, bool requireValueHead) where TOptions : struct, ILuminPackOptions
     {
         if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.ObjectStart || !CanReadJsonScalarMap<TValue, TOptions>() ||
             map is null || map.GetType() != typeof(Dictionary<string, TValue>) ||
@@ -33,10 +56,10 @@ public static partial class LuminPackMarshal
         var weak = Volatile.Read(ref _lastStringIndex);
         if (weak is not null && weak.TryGetTarget(out var index) && index.Buckets.Length == view._buckets.Length &&
             index.Keys.Length <= view._entries.Length && ReferenceEquals(index.Comparer, view._comparer) &&
-            ReadIndexedJsonMap<TValue, TOptions>(ref reader, map, view, index, rejectDuplicates, out admit))
+            ReadIndexedJsonMap<TValue, TOptions>(ref reader, map, view, index, rejectDuplicates, requireValueHead, out admit))
             return true;
 
-        ReadFreshJsonMapTail<TValue, TOptions>(ref reader, map, view, rejectDuplicates);
+        ReadFreshJsonMapTail<TValue, TOptions>(ref reader, map, view, rejectDuplicates, requireValueHead);
         if (admit && map.Count is >= 8 and <= 4096)
             RememberStringMapIndex(view, map.Count, published: true, allowPartialSample: true);
         return true;
@@ -197,18 +220,19 @@ public static partial class LuminPackMarshal
     /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
     /// <param name="reader">The reader before the next property.</param>
     /// <param name="seed">The candidate name in the private key index.</param>
+    /// <param name="requireValueHead">Whether an unrecognized value must leave the colon for tokenization.</param>
     /// <param name="key">The decoded name on success.</param>
     /// <param name="value">The freshly read value on success.</param>
     /// <returns>False at the end of the object.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool ReadFreshJsonPair<TValue, TOptions>(scoped ref LuminPackJsonReader reader, string? seed,
-        out string key, out TValue value) where TOptions : struct, ILuminPackOptions
+        bool requireValueHead, out string key, out TValue value) where TOptions : struct, ILuminPackOptions
     {
         value = default!;
         if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() &&
             reader.TryReadLiteralPropertyPair<TOptions>(seed, out key, ref Unsafe.As<TValue, string>(ref value)))
             return true;
-        if (!ReadJsonMapKey<TOptions>(ref reader, seed, out key, requireValueHead: false))
+        if (!ReadJsonMapKey<TOptions>(ref reader, seed, out key, requireValueHead))
             return false;
         value = ReadJsonMapValue<TValue, TOptions>(ref reader, default!);
         return true;
@@ -222,11 +246,12 @@ public static partial class LuminPackMarshal
     /// <param name="view">The checked empty storage.</param>
     /// <param name="index">The immutable key and bucket snapshot with matching capacity and comparer.</param>
     /// <param name="rejectDuplicates">Whether the generated insertion uses Add.</param>
+    /// <param name="requireValueHead">Whether an unrecognized value must leave the colon for tokenization.</param>
     /// <param name="admit">Whether to consider an unrelated key sequence after completing the object.</param>
     /// <returns>True after consuming the object end, or false to continue with the unindexed tail.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool ReadIndexedJsonMap<TValue, TOptions>(scoped ref LuminPackJsonReader reader, Dictionary<string, TValue> map,
-        DictionaryView<string, TValue> view, StringMapIndex index, bool rejectDuplicates, out bool admit)
+        DictionaryView<string, TValue> view, StringMapIndex index, bool rejectDuplicates, bool requireValueHead, out bool admit)
         where TOptions : struct, ILuminPackOptions
     {
         admit = false;
@@ -240,7 +265,7 @@ public static partial class LuminPackMarshal
             while (matched < index.Keys.Length)
             {
                 ref var saved = ref index.Keys[matched];
-                if (!ReadFreshJsonPair<TValue, TOptions>(ref reader, saved.Key, out key, out value))
+                if (!ReadFreshJsonPair<TValue, TOptions>(ref reader, saved.Key, requireValueHead, out key, out value))
                     return true;
                 if (!ReferenceEquals(saved.Key, key))
                     break;
@@ -269,7 +294,7 @@ public static partial class LuminPackMarshal
             view._version = unchecked(view._version + matched * (int)policy);
         }
 
-        if (matched == index.Keys.Length && !ReadFreshJsonPair<TValue, TOptions>(ref reader, null, out key, out value))
+        if (matched == index.Keys.Length && !ReadFreshJsonPair<TValue, TOptions>(ref reader, null, requireValueHead, out key, out value))
             return true;
         InsertJsonPair(map, key, value, rejectDuplicates);
         // Keep a useful index when two key orders differ at a few positions.
@@ -278,7 +303,7 @@ public static partial class LuminPackMarshal
         while (++matched < index.Keys.Length && misses < 4)
         {
             string seed = index.Keys[matched].Key;
-            if (!ReadFreshJsonPair<TValue, TOptions>(ref reader, seed, out key, out value))
+            if (!ReadFreshJsonPair<TValue, TOptions>(ref reader, seed, requireValueHead, out key, out value))
                 return true;
             InsertJsonPair(map, key, value, rejectDuplicates);
             misses = ReferenceEquals(key, seed) ? 0 : misses + 1;
@@ -295,9 +320,10 @@ public static partial class LuminPackMarshal
     /// <param name="map">The new dictionary with a possibly populated prefix.</param>
     /// <param name="view">The checked dense storage.</param>
     /// <param name="rejectDuplicates">Whether the generated insertion uses Add.</param>
+    /// <param name="requireValueHead">Whether an unrecognized value must leave the colon for tokenization.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ReadFreshJsonMapTail<TValue, TOptions>(scoped ref LuminPackJsonReader reader,
-        Dictionary<string, TValue> map, DictionaryView<string, TValue> view, bool rejectDuplicates)
+        Dictionary<string, TValue> map, DictionaryView<string, TValue> view, bool rejectDuplicates, bool requireValueHead)
         where TOptions : struct, ILuminPackOptions
     {
         int start = view._count;
@@ -314,7 +340,7 @@ public static partial class LuminPackMarshal
         {
             while (count < entries.Length)
             {
-                if (!ReadFreshJsonPair<TValue, TOptions>(ref reader, null, out key, out value))
+                if (!ReadFreshJsonPair<TValue, TOptions>(ref reader, null, requireValueHead, out key, out value))
                     return;
                 uint hash = GetStringMapHash(comparer, key);
                 ref int head = ref view._buckets[FastMod(hash, width, multiplier)];
@@ -336,7 +362,7 @@ public static partial class LuminPackMarshal
 
         if (count < entries.Length)
             InsertJsonPair(map, key, value, rejectDuplicates);
-        while (ReadFreshJsonPair<TValue, TOptions>(ref reader, null, out key, out value))
+        while (ReadFreshJsonPair<TValue, TOptions>(ref reader, null, requireValueHead, out key, out value))
             InsertJsonPair(map, key, value, rejectDuplicates);
     }
 

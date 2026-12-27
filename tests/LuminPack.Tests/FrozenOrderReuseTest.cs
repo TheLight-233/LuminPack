@@ -52,6 +52,27 @@ public sealed class FrozenOrderReuseTest
     }
 
 #if !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>A reused builder must leave a missing value to the same property tokenizer as a new builder.</summary>
+    [Fact]
+    public void PreparedFrozenMapRetainsTheMissingValueDiagnostic()
+    {
+        string prefix = "{" + string.Join(",", Enumerable.Range(0, 17).Select(i => $"\"key-{i}\":\"value-{i}\""));
+        FrozenDictionary<string, string> target = null!;
+        byte[] valid = System.Text.Encoding.UTF8.GetBytes(prefix + "}");
+        LuminPackSerializer.DeserializeJson<FrozenDictionary<string, string>, TestStrictUtf8Length>(valid, ref target);
+        Assert.Equal(17, target.Count);
+        var previous = new Dictionary<string, string> { ["previous"] = "safe" }.ToFrozenDictionary();
+        target = previous;
+        foreach (string space in new[] { " ", "  ", " \t" })
+        {
+            byte[] truncated = System.Text.Encoding.UTF8.GetBytes(prefix + ",\"missing\":" + space);
+            var error = Assert.Throws<FormatException>(() =>
+                LuminPackSerializer.DeserializeJson<FrozenDictionary<string, string>, TestStrictUtf8Length>(truncated, ref target));
+            Assert.Equal("Unexpected end of JSON input after ':'", error.Message);
+            Assert.Same(previous, target);
+        }
+    }
+
     /// <summary>Checks later values after the first property and rejects duplicates on both builder paths.</summary>
     [Fact]
     public void StrictJsonMapsAlwaysVerifyTheWholeInput()

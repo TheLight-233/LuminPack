@@ -253,15 +253,18 @@ internal static class FormatterConcurrentTraits
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="dictionary">The framework dictionary definition.</param>
     /// <param name="prepared">Whether a fresh object is built with an explicit duplicate policy.</param>
+    /// <param name="frozen">Whether the frozen builder must retain its original property checks.</param>
     /// <returns>Whether the complete generated call is supported.</returns>
-    internal static bool HasJsonStringMapReader(Compilation compilation, INamedTypeSymbol dictionary, bool prepared = false)
+    internal static bool HasJsonStringMapReader(Compilation compilation, INamedTypeSymbol dictionary,
+        bool prepared = false, bool frozen = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
         var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var key = compilation.GetSpecialType(SpecialType.System_String);
+        string name = frozen ? "TryReadPreparedFrozenJsonMap" : prepared ? "TryReadPreparedJsonStringMap" : "TryRefillJsonStringMap";
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
-            owner.GetMembers(prepared ? "TryReadPreparedJsonStringMap" : "TryRefillJsonStringMap").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, RefKind: RefKind.None,
                     ReturnType.SpecialType: SpecialType.System_Boolean } && method.Parameters.Length == (prepared ? 3 : 2) &&
                 (!prepared || method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }) &&
