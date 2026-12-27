@@ -608,6 +608,27 @@ public sealed class StringRunWriteTest
     public void StringPrefixRespectsTheRemainingFixedBuffer()
     {
         string?[] values = [new string('a', 17), new string('\u0100', 32), null, "", "a", "compact", "réservé", "\u0100\u0301", "end"];
+        CheckStringPrefix(values);
+    }
+
+    /// <summary>Checks raw admission near the end of repeated compact pairs and a transition to wide text.</summary>
+    [Fact]
+    public void RepeatedCompactPairsRespectEveryPrefixBoundary()
+    {
+        for (int length = 4; length <= 16; length++)
+        {
+            string?[] values = Enumerable.Range(0, 6).Select(i => new string((char)(255 - i), length)).ToArray();
+            CheckStringPrefix(values);
+            values[5] = new string('\u0100', length);
+            CheckStringPrefix(values);
+        }
+        CheckStringPrefix(["abcd", "efghijk", "lmno", "pqrst", "uvwxyz", "abcdefg"]);
+    }
+
+    /// <summary>Compares the committed cursor, record count and guard bytes at every capacity.</summary>
+    /// <param name="values">The contiguous string records.</param>
+    private static void CheckStringPrefix(string?[] values)
+    {
         int rawBound = values.Sum(value => sizeof(int) + (value?.Length ?? 0) * sizeof(char));
         for (int room = 0; room <= rawBound; room++)
         {

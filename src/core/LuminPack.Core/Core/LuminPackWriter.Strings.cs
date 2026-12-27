@@ -1988,7 +1988,8 @@ namespace LuminPack.Core
                                 i += 2;
                                 current = ref Unsafe.Add(ref current, stride);
                                 remaining -= (uint)stride;
-                                if (i > count - 2 || remaining < (uint)stride)
+                                // The second slot must fit at its raw width after the first compact record.
+                                if (i > count - 2 || remaining < (uint)(stride + length))
                                     break;
                                 string? left = Unsafe.Add(ref first, (nint)(uint)i);
                                 string? right = Unsafe.Add(ref first, (nint)(uint)(i + 1));
@@ -2024,8 +2025,9 @@ namespace LuminPack.Core
                         i += 2;
                         remaining -= (uint)stride;
                         current = ref Unsafe.Add(ref current, stride);
-                        // Both compact records fit. A wide code unit rejects the entire pair before any store.
-                        if (!AdvSimd.Arm64.IsSupported || i > count - 2 || remaining < 2 * (sizeof(int) + 7))
+                        // Reserve the raw width of the second string after a compact first string.
+                        const int pairBound = 2 * sizeof(int) + 7 + 7 * sizeof(char);
+                        if (!AdvSimd.Arm64.IsSupported || i > count - 2 || remaining < pairBound)
                             break;
                         string? left = Unsafe.Add(ref first, (nint)(uint)i);
                         string? right = Unsafe.Add(ref first, (nint)(uint)(i + 1));
