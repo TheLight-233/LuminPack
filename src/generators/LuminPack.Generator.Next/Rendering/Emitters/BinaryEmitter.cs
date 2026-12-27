@@ -523,7 +523,7 @@ internal static partial class BinaryEmitter
         string ReadHint(List<string> body) => model.StreamRecord || model.MixedRecord
             ? (InvocationCounter.Count(body) <= 16 ? inline : null)
             : (model.ConstructorArguments != null ? (DirectInlining.ConstructedRead(model) ? inline : null)
-                : (DirectInlining.Read(model, Sizes(body)) ? inline : null));
+                : (DirectInlining.Read(model, Sizes(body), framed: true) ? inline : null));
 
         void Roots()
         {

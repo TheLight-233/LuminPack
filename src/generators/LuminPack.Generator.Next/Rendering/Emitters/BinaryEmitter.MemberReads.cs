@@ -7,16 +7,14 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 internal static partial class BinaryEmitter
 {
-    /// <summary>Tries a fixed prefix and a retained string before the original scalar path.</summary>
-    /// <param name="body">The generated read statements.</param>
+    /// <summary>Identifies the checked text window for both the field reader and its inlining budget.</summary>
     /// <param name="model">The positional record with direct fields.</param>
-    /// <param name="w">The source writer.</param>
-    /// <param name="payload">Whether the caller already consumed a Union discriminator and obtained an instance.</param>
-    /// <returns>The last member of a payload fallback to close in the field loop, or -1 for an ordinary body.</returns>
-    private static int BeginMatchedStringWindow(List<string> body, PayloadRenderModel model, CodeWriter w, bool payload)
+    /// <param name="payload">Whether a Union discriminator already framed the fields.</param>
+    /// <returns>The text index, fixed prefix width and optional suffix, or null for the ordinary reader.</returns>
+    internal static (int Text, int Width, RenderMember Suffix, bool List)? GetStringWindow(PayloadRenderModel model, bool payload)
     {
         if (model.StringWindow == StringWindowSupport.None || !CanReadTextSlot(model) && (payload || !CanReadListSlot(model)))
-            return -1;
+            return null;
 
         // A Boolean in the prefix could fail before the string is read. Preserve its publication boundary.
         var fields = model.Members;
@@ -25,12 +23,12 @@ internal static partial class BinaryEmitter
         {
             var member = fields[text++];
             if (member.Raw || member.IsBoolean || member.Size <= 0 || text > 8)
-                return -1;
+                return null;
             width += member.Size;
         }
         if (width == 0 || width > 256 || text == fields.Length || fields[text].Kind != RenderMemberKind.Text ||
             !payload && (fields.Length > 254 || fields.Length - text > 2))
-            return -1;
+            return null;
 
         // The object shortcut finishes the operation. A final list keeps its own checked read, while a
         // final fixed value is covered by this window. The payload rejoins its existing field loop.
@@ -38,7 +36,22 @@ internal static partial class BinaryEmitter
         bool list = suffix?.ReservableSpan == true &&
             suffix.TypeName.StartsWith("global::System.Collections.Generic.List<", System.StringComparison.Ordinal);
         if (suffix != null && !list && (!suffix.IsFixed || suffix.Raw || suffix.Size <= 0))
+            return null;
+        return (text, width, suffix, list);
+    }
+
+    /// <summary>Tries a fixed prefix and a retained string before the original scalar path.</summary>
+    /// <param name="body">The generated read statements.</param>
+    /// <param name="model">The positional record with direct fields.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="payload">Whether the caller already consumed a Union discriminator and obtained an instance.</param>
+    /// <returns>The last member of a payload fallback to close in the field loop, or -1 for an ordinary body.</returns>
+    private static int BeginMatchedStringWindow(List<string> body, PayloadRenderModel model, CodeWriter w, bool payload)
+    {
+        if (GetStringWindow(model, payload) is not { } window)
             return -1;
+        var (text, width, suffix, list) = window;
+        var fields = model.Members;
         int tail = list ? 0 : suffix?.Size ?? 0;
         string owner = payload ? "instance" : "prior";
         string memory = w.A("Unsafe");

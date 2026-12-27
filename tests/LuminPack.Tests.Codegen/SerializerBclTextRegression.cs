@@ -3,6 +3,7 @@ extern alias ModelBasedAnalyzer;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Checks the Next text allocation shapes across profile, mode and runtime metadata changes.</summary>
@@ -42,6 +43,12 @@ internal static class SerializerBclTextRegression
                 if (generated.Contains(".TryReadShortStringWindow<", StringComparison.Ordinal) != (runtime == original) ||
                     generated.Contains(".TryReadMatchedStringWindow<", StringComparison.Ordinal) != (runtime == reduced))
                     throw new InvalidOperationException("Incorrect positional string window capability in " + mode);
+                var rowReader = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes())
+                    .OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Read" &&
+                        method.Parent is TypeDeclarationSyntax owner && owner.Identifier.ValueText == "TextRowFormatter" &&
+                        method.ParameterList.Parameters.Any(parameter => parameter.Identifier.ValueText == "clearSlot"));
+                if (rowReader.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal) != (runtime != scalar))
+                    throw new InvalidOperationException("Unexpected checked text prefix budget in " + mode);
                 bool reservedWrite = generated.Contains(".WriteReservedUtf16Record(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start,", StringComparison.Ordinal) ||
                     generated.Contains(".WriteReservedUtf16Record(ref Unsafe.Add(ref start,", StringComparison.Ordinal);
                 if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present ||
@@ -68,17 +75,21 @@ internal static class SerializerBclTextRegression
         public sealed class TextRow
         {
             public int Id;
+            public float Weight;
+            public int Count;
             public string Name;
+            public bool Ready;
         }
 
         public static class TextCases
         {
             public static void Check()
             {
-                var row = new TextRow { Id = 42, Name = "retained" };
+                var row = new TextRow { Id = 42, Weight = 1.5f, Count = 8, Name = "retained", Ready = true };
                 var wire = LuminPackSerializer.Serialize(row);
                 var copy = new TextRow { Id = 12, Name = "replaced" };
-                if (LuminPackSerializer.Deserialize(wire, ref copy) != wire.Length || copy.Id != 42 || copy.Name != row.Name)
+                if (LuminPackSerializer.Deserialize(wire, ref copy) != wire.Length || copy.Id != 42 ||
+                    copy.Weight != 1.5f || copy.Count != 8 || copy.Name != row.Name || !copy.Ready)
                     throw new Exception("A positional text window lost a field.");
                 var uri = new Uri("relative/path", UriKind.Relative);
                 var culture = CultureInfo.GetCultureInfo("en-US");

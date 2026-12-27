@@ -158,8 +158,9 @@ internal static class DirectInlining
     /// <summary>Whether a root read keeps its aggressive inlining hint.</summary>
     /// <param name="model">The covered type.</param>
     /// <param name="sizes">The runtime-size calls of raw struct widths in the body.</param>
+    /// <param name="framed">Whether the budget applies to the record reader itself, including its checked text window.</param>
     /// <returns>Whether the input satisfies the read check.</returns>
-    internal static bool Read(PayloadRenderModel model, int sizes)
+    internal static bool Read(PayloadRenderModel model, int sizes, bool framed = false)
     {
         int count = 1 + sizes + model.Members.Count(member => !member.IsFixed);
         // A mirrored type also calls the mirror view, and a mirrored string compares the decoded instance.
@@ -172,7 +173,12 @@ internal static class DirectInlining
                 first++;
             // In one constant-width class run the offsets fold away. Charge the instance selection,
             // bounds check and block copy, plus a field proof and fallback load per member.
-            bool fixedObject = sizes == 0 && run == model.Members.Length && BinaryEmitter.CanReserveFixedObject(model);
+            // Only the framed reader can fold a checked text prefix. Keep the original budget
+            // for copying the reader into a collection loop or expanding a child into its parent.
+            bool fixedObject = sizes == 0 && (run == model.Members.Length
+                ? BinaryEmitter.CanReserveFixedObject(model)
+                : framed && first == 0 && run > 1 &&
+                  BinaryEmitter.GetStringWindow(model, payload: false) is { List: false } window && window.Text == run);
             count += run == 1 ? 1 : fixedObject ? 3 + 2 * run : 5 * run + 1;
             // A run whose Booleans fit no batch mask checks each Boolean after the block read.
             if (run > 1 && !BinaryEmitter.HasBatchMask(model.Members, first, first + run - 1))
