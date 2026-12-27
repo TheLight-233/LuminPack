@@ -49,8 +49,9 @@ public static partial class LuminCompressor
             // The table starts at zero. All probes are ordered and use only earlier positions.
             // Before wrapping the distance cannot exceed position. Afterwards position >= 65536.
             int hash = Hash<T>(word);
-            int distance = (position - Unsafe.Add(ref ht, hash)) & Mask;
-            Unsafe.Add(ref ht, hash) = unchecked((ushort)position);
+            ref ushort slot = ref Unsafe.Add(ref ht, (nint)(uint)hash);
+            int distance = (position - slot) & Mask;
+            slot = unchecked((ushort)position);
             return distance;
         }
 
@@ -85,7 +86,7 @@ public static partial class LuminCompressor
                 _positions = positions = new ushort[slots];
             else
                 Array.Clear(positions, 0, slots);
-            ref ushort ht = ref positions[0];
+            ref ushort ht = ref LuminPackMarshal.DangerousGetArrayDataReference(positions);
             ref byte s = ref MemoryMarshal.GetReference(input);
             ref byte dst = ref MemoryMarshal.GetReference(output);
             int n = input.Length;
@@ -216,9 +217,9 @@ public static partial class LuminCompressor
                 {
                     int back = narrow ? 3 : typeof(T) == typeof(CompactProfile) ? 2 : 1;
                     ulong keys = U64(ref s, p - back);
-                    Unsafe.Add(ref ht, Hash<T>(keys)) = unchecked((ushort)(p - back));
+                    Unsafe.Add(ref ht, (nint)(uint)Hash<T>(keys)) = unchecked((ushort)(p - back));
                     if (narrow || typeof(T) == typeof(CompactProfile))
-                        Unsafe.Add(ref ht, Hash<T>(keys >> 8)) = unchecked((ushort)(p - back + 1));
+                        Unsafe.Add(ref ht, (nint)(uint)Hash<T>(keys >> 8)) = unchecked((ushort)(p - back + 1));
                 }
             }
 

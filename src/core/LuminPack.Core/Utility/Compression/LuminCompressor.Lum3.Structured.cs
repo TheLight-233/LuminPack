@@ -28,7 +28,7 @@ public static partial class LuminCompressor
         {
             int n = input.Length;
             ref byte s = ref MemoryMarshal.GetReference(input);
-            ref byte body = ref output[0];
+            ref byte body = ref MemoryMarshal.GetReference(output);
             mode = Mode.Period;
 #if NET8_0_OR_GREATER
             if (U64(ref s, 0) == 0x0101010101010101UL * s && input.IndexOfAnyExcept(s) < 0)
@@ -99,7 +99,7 @@ public static partial class LuminCompressor
                 return 0;
             int width = stride - prefix;
             mode = Mode.Records;
-            W32(ref body[0], 0, (uint)(stride | (prefix << 16)));
+            W32(ref MemoryMarshal.GetReference(body), 0, (uint)(stride | (prefix << 16)));
             var pattern = input.Slice(0, prefix);
             pattern.CopyTo(body.Slice(4));
             int target = 4 + prefix;
@@ -134,7 +134,8 @@ public static partial class LuminCompressor
                 if (!inspect)
                 {
                     input.CopyTo(output);
-                    CopyMatch(ref output[size], ref output[0], n - size, size);
+                    ref byte target = ref MemoryMarshal.GetReference(output);
+                    CopyMatch(ref At(ref target, size), ref target, n - size, size);
                 }
                 return;
             }
@@ -167,7 +168,7 @@ public static partial class LuminCompressor
                 n -= 4;
                 if (!inspect)
                 {
-                    W32(ref output[0], 0, (uint)n / 4);
+                    W32(ref MemoryMarshal.GetReference(output), 0, (uint)n / 4);
                     output = output.Slice(4);
                 }
             }
@@ -177,13 +178,13 @@ public static partial class LuminCompressor
                 if (size != 8)
                     ThrowInvalidData();
                 if (!inspect)
-                    Progression(ref output[0], n, U32(ref s, 0), U32(ref s, 4), false);
+                    Progression(ref MemoryMarshal.GetReference(output), n, U32(ref s, 0), U32(ref s, 4), false);
                 return;
             }
             if (size < 5 || s == 0 || s > 30 || size != ColumnSize(n, s))
                 ThrowInvalidData();
             if (!inspect)
-                BitStream(ref output[0], ref At(ref s, 5), n, s, U32(ref s, 1), false);
+                BitStream(ref MemoryMarshal.GetReference(output), ref At(ref s, 5), n, s, U32(ref s, 1), false);
         }
 
         /// <summary>Checks or synthesizes a wrapping 32-bit arithmetic sequence.</summary>
@@ -309,8 +310,8 @@ public static partial class LuminCompressor
                     low = Vector128.Min(low, v);
                     high = Vector128.Max(high, v);
                 }
-                min = Math.Min(Math.Min(low[0], low[1]), Math.Min(low[2], low[3]));
-                max = Math.Max(Math.Max(high[0], high[1]), Math.Max(high[2], high[3]));
+                min = Math.Min(Math.Min(low.GetElement(0), low.GetElement(1)), Math.Min(low.GetElement(2), low.GetElement(3)));
+                max = Math.Max(Math.Max(high.GetElement(0), high.GetElement(1)), Math.Max(high.GetElement(2), high.GetElement(3)));
             }
             else
 #endif

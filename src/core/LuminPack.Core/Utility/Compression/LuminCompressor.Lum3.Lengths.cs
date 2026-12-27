@@ -38,6 +38,7 @@ public static partial class LuminCompressor
                 {
                     byte[] data = new byte[256 * 8];
                     Array.Fill(data, (byte)0x80);
+                    ref byte first = ref LuminPackMarshal.GetArrayDataReference(data);
                     for (int mask = 0; mask < 256; mask++)
                     {
                         int index = 0;
@@ -45,7 +46,7 @@ public static partial class LuminCompressor
                         {
                             if (((mask >> i) & 1) == 0)
                                 continue;
-                            data[mask * 8 + (gather ? index : i)] = (byte)(gather ? i : index);
+                            At(ref first, mask * 8 + (gather ? index : i)) = (byte)(gather ? i : index);
                             index++;
                         }
                     }
@@ -83,23 +84,25 @@ public static partial class LuminCompressor
                 if (n < Minimum || n > (1 << 18) || scratch.Length < n)
                     return 0;
                 int count = n & ~15;
-                Span<byte> dst = scratch;
+                ref byte input = ref MemoryMarshal.GetReference(src);
+                ref byte output = ref MemoryMarshal.GetReference(scratch);
                 int pos = count / 2;
 #if NET8_0_OR_GREATER
                 if (Unsafe.SizeOf<IntPtr>() == 8 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
                 {
+                    ref byte masks = ref LuminPackMarshal.GetArrayDataReference(Masks.Gather);
                     var max = Vector128.Create(Escape);
                     for (int i = 0; i < count; i += 16)
                     {
                         if (pos > n - 16)
                             return 0;
-                        var data = Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref MemoryMarshal.GetReference(src), i));
+                        var data = Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref input, i));
                         var clamped = Vector128.Min(data, max);
-                        Unsafe.WriteUnaligned(ref At(ref MemoryMarshal.GetReference(dst), i / 2), clamped.GetLower() | (clamped.GetUpper() << 4));
+                        Unsafe.WriteUnaligned(ref At(ref output, i / 2), clamped.GetLower() | (clamped.GetUpper() << 4));
                         uint bits = Vector128.ExtractMostSignificantBits(Vector128.Equals(clamped, max));
-                        var bytes = Permute(data, ref Masks.Gather[0], bits);
-                        Unsafe.WriteUnaligned(ref dst[pos], bytes.GetLower());
-                        Unsafe.WriteUnaligned(ref dst[pos + BitOperations.PopCount(bits & 255)], bytes.GetUpper());
+                        var bytes = Permute(data, ref masks, bits);
+                        Unsafe.WriteUnaligned(ref At(ref output, pos), bytes.GetLower());
+                        Unsafe.WriteUnaligned(ref At(ref output, pos + BitOperations.PopCount(bits & 255)), bytes.GetUpper());
                         pos += BitOperations.PopCount(bits);
                     }
                 }
@@ -111,18 +114,22 @@ public static partial class LuminCompressor
                         if (pos > n - 16)
                             return 0;
                         for (int j = 0; j < 8; j++)
-                            dst[i / 2 + j] = (byte)(Math.Min(Escape, src[i + j]) | (Math.Min(Escape, src[i + 8 + j]) << 4));
+                        {
+                            int low = Math.Min(Escape, At(ref input, i + j));
+                            int high = Math.Min(Escape, At(ref input, i + 8 + j));
+                            At(ref output, i / 2 + j) = (byte)(low | (high << 4));
+                        }
                         for (int j = 0; j < 16; j++)
-                            if (src[i + j] >= Escape)
-                                dst[pos++] = src[i + j];
+                            if (At(ref input, i + j) >= Escape)
+                                At(ref output, pos++) = At(ref input, i + j);
                     }
                 }
                 if (pos >= count - Trailer)
                     return 0;
                 for (int i = count; i < n; i++)
-                    dst[pos++] = src[i];
-                dst.Slice(pos, Trailer).Clear();
-                return (int)(pos) + Trailer;
+                    At(ref output, pos++) = At(ref input, i);
+                scratch.Slice(pos, Trailer).Clear();
+                return pos + Trailer;
             }
 
             /// <summary>The final eight zeros cover both speculative exception loads, even with no exceptions.</summary>
@@ -139,18 +146,20 @@ public static partial class LuminCompressor
                 if (n < Minimum || n > (1 << 18) || src.Length >= n || src.Length < count / 2 + (n - count) + Trailer
                     || !IsZero(src.Slice(src.Length - Trailer)))
                     return false;
-                ReadOnlySpan<byte> sig = src;
+                ref byte input = ref MemoryMarshal.GetReference(src);
+                ref byte output = ref MemoryMarshal.GetReference(dst);
                 int pos = count / 2;
                 int end = src.Length - Trailer - (n - count);
 #if NET8_0_OR_GREATER
                 if (Unsafe.SizeOf<IntPtr>() == 8 && (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported))
                 {
+                    ref byte masks = ref LuminPackMarshal.GetArrayDataReference(Masks.Scatter);
                     var max = Vector128.Create(Escape);
-                    if (src.Slice(count / 2, (int)(end - pos)).IndexOfAnyInRange((byte)0, (byte)14) >= 0)
+                    if (src.Slice(count / 2, end - pos).IndexOfAnyInRange((byte)0, (byte)14) >= 0)
                         return false;
                     for (int i = 0; i < count; i += 16)
                     {
-                        var pair = Unsafe.ReadUnaligned<Vector64<byte>>(ref At(ref MemoryMarshal.GetReference(sig), i / 2));
+                        var pair = Unsafe.ReadUnaligned<Vector64<byte>>(ref At(ref input, i / 2));
                         var small = Vector128.Create(pair & max.GetLower(), pair >> 4);
                         var full = Vector128.Equals(small, max);
                         uint bits = Vector128.ExtractMostSignificantBits(full);
@@ -159,13 +168,11 @@ public static partial class LuminCompressor
                         pos += BitOperations.PopCount(bits);
                         if (pos > end)
                             return false;
-                        var bytes = Vector128.Create(Unsafe.ReadUnaligned<Vector64<byte>>(ref At(ref MemoryMarshal.GetReference(sig), q)),
-                            Unsafe.ReadUnaligned<Vector64<byte>>(ref At(ref MemoryMarshal.GetReference(sig), q + k)));
-                        var wide = Permute(bytes, ref Masks.Scatter[0], bits);
-
-                        Unsafe.WriteUnaligned(ref At(ref MemoryMarshal.GetReference(dst), i), Vector128.Max(wide, small));
+                        var bytes = Vector128.Create(Unsafe.ReadUnaligned<Vector64<byte>>(ref At(ref input, q)),
+                            Unsafe.ReadUnaligned<Vector64<byte>>(ref At(ref input, q + k)));
+                        var wide = Permute(bytes, ref masks, bits);
+                        Unsafe.WriteUnaligned(ref At(ref output, i), Vector128.Max(wide, small));
                     }
-
                 }
                 else
 #endif
@@ -174,27 +181,27 @@ public static partial class LuminCompressor
                     {
                         for (int j = 0; j < 16; j++)
                         {
-                            int value = (sig[i / 2 + (j & 7)] >> (j >> 3) * 4) & 15;
+                            int value = (At(ref input, i / 2 + (j & 7)) >> (j >> 3) * 4) & 15;
                             if (value == Escape)
                             {
-                                if (pos == end || sig[pos] < Escape)
+                                if (pos == end || At(ref input, pos) < Escape)
                                     return false;
-                                value = sig[pos++];
+                                value = At(ref input, pos++);
                             }
-                            dst[i + j] = (byte)value;
+                            At(ref output, i + j) = (byte)value;
                         }
                     }
                 }
                 if (pos != end)
                     return false;
                 for (int i = count; i < n; i++)
-                    dst[i] = sig[pos++];
+                    At(ref output, i) = At(ref input, pos++);
                 return true;
             }
         }
 
         /// <summary>Checks that every padding byte is zero.</summary>
-        /// <param name="bytes">The byte count of the reassembled wide commands.</param>
+        /// <param name="bytes">The complete padding range.</param>
         /// <returns>True if all padding bytes are zero.</returns>
         private static bool IsZero(ReadOnlySpan<byte> bytes)
         {

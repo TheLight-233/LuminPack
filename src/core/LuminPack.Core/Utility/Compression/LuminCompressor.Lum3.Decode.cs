@@ -52,9 +52,10 @@ public static partial class LuminCompressor
             private static byte[] Build()
             {
                 var masks = new byte[16 * 32];
+                ref byte first = ref LuminPackMarshal.GetArrayDataReference(masks);
                 for (int distance = 1; distance < 16; distance++)
                     for (int i = 0; i < 32; i++)
-                        masks[distance * 32 + i] = (byte)(16 - distance + i % distance);
+                        At(ref first, distance * 32 + i) = (byte)(16 - distance + i % distance);
                 return masks;
             }
         }
@@ -66,10 +67,10 @@ public static partial class LuminCompressor
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ShufflePeriod(ref byte target, int distance, int length)
         {
-            var seed = Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref target, -16));
-            ref byte index = ref Repeat.Indices[distance * 32];
+            var seed = Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Subtract(ref target, 16));
+            ref byte index = ref At(ref LuminPackMarshal.GetArrayDataReference(Repeat.Indices), distance * 32);
             var low = Unsafe.ReadUnaligned<Vector128<byte>>(ref index);
-            var high = Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Add(ref index, 16));
+            var high = Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref index, 16));
             Unsafe.WriteUnaligned(ref target, Vector128.Shuffle(seed, low));
             Unsafe.WriteUnaligned(ref At(ref target, 16), Vector128.Shuffle(seed, high));
             if (length > 32)
@@ -90,7 +91,7 @@ public static partial class LuminCompressor
         private static void Expand(ref byte output, int pos, int distance, int length)
         {
             ref byte target = ref At(ref output, pos);
-            ref byte from = ref At(ref target, -distance);
+            ref byte from = ref Unsafe.Subtract(ref target, (nint)(uint)distance);
             if (distance >= 16)
             {
                 Move16(ref target, ref from);

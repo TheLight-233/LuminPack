@@ -42,14 +42,14 @@ public static partial class LuminCompressor
         private static bool IsDigit(byte value) => (uint)(value - 48) < 10;
 
         /// <summary>Recognizes a lowercase boolean literal at a bounded position.</summary>
-        /// <param name="input">The input for this operation.</param>
+        /// <param name="src">The first input byte. The caller guarantees five available bytes at p.</param>
         /// <param name="p">The current byte position.</param>
         /// <returns>Four for true, five for false, or zero for neither.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FlagLength(ReadOnlySpan<byte> input, int p)
+        private static int FlagLength(ref byte src, int p)
         {
-            uint tag = BinaryPrimitives.ReadUInt32LittleEndian(input.Slice(p));
-            return tag == 0x65757274 ? 4 : tag == 0x736c6166 && input[p + 4] == 101 ? 5 : 0;
+            uint tag = U32(ref src, p);
+            return tag == 0x65757274 ? 4 : tag == 0x736c6166 && At(ref src, p + 4) == 101 ? 5 : 0;
         }
 
         /// <summary>Screens the sample for variable ASCII fields.</summary>
@@ -60,7 +60,8 @@ public static partial class LuminCompressor
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int TryTemplate(ReadOnlySpan<byte> input, int n, Span<byte> output)
         {
-            if (n < TemplateMinimum || (U64(ref MemoryMarshal.GetReference(input), 0) & 0x8080808080808080UL) != 0)
+            ref byte src = ref MemoryMarshal.GetReference(input);
+            if (n < TemplateMinimum || (U64(ref src, 0) & 0x8080808080808080UL) != 0)
                 return 0;
 #if NET8_0_OR_GREATER
             if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
@@ -69,7 +70,7 @@ public static partial class LuminCompressor
                 var hi = Vector128.Create((byte)9);
                 var any = Vector128<byte>.Zero;
                 for (int i = 0; i < 128; i += 16)
-                    any |= Vector128.LessThanOrEqual(Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref MemoryMarshal.GetReference(input), i)) - lo, hi);
+                    any |= Vector128.LessThanOrEqual(Unsafe.ReadUnaligned<Vector128<byte>>(ref At(ref src, i)) - lo, hi);
                 if (BitOperations.PopCount(any.ExtractMostSignificantBits()) < 3)
                     return 0;
             }
@@ -78,7 +79,7 @@ public static partial class LuminCompressor
             {
                 int digits = 0;
                 for (int i = 0; i < 128; i++)
-                    if (IsDigit(input[i]))
+                    if (IsDigit(At(ref src, i)))
                         digits++;
                 if (digits < 3)
                     return 0;
@@ -94,33 +95,39 @@ public static partial class LuminCompressor
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int FindTemplate(ReadOnlySpan<byte> input, int n, Span<byte> output)
         {
+            ref byte src = ref MemoryMarshal.GetReference(input);
+            // Three rows plus the next delimiter bound every token comparison.
             const int sampleLimit = 3 * MaxFields + 1;
-            Span<Token> tokens = stackalloc Token[sampleLimit];
+            Span<Token> sample = stackalloc Token[sampleLimit];
+            ref Token tokens = ref MemoryMarshal.GetReference(sample);
             int count = 0;
             int limit = Math.Min(n - 16, 2048);
             for (int i = 0; i < limit && count < sampleLimit;)
             {
                 int at = i;
-                bool flag = !IsDigit(input[i]);
+                // The 16-byte sample guard covers a flag and a decimal probe of at most ten bytes.
+                byte value = At(ref src, i);
+                bool flag = !IsDigit(value);
                 if (flag)
                 {
-                    if ((input[i] != 't' && input[i] != 'f') || FlagLength(input, i) == 0)
+                    int length = value == 't' || value == 'f' ? FlagLength(ref src, i) : 0;
+                    if (length == 0)
                     {
                         i++;
                         continue;
                     }
-                    i += FlagLength(input, i);
+                    i += length;
                 }
                 else
                 {
-                    while (IsDigit(input[i]))
+                    while (IsDigit(At(ref src, i)))
                     {
                         i++;
                         if (i - at > 9)
                             return 0;
                     }
                 }
-                tokens[count++] = new Token { Start = at, End = i, Flag = flag };
+                At(ref tokens, count++) = new Token { Start = at, End = i, Flag = flag };
             }
             for (int width = 1; 3 * width < count; width++)
             {
@@ -128,45 +135,49 @@ public static partial class LuminCompressor
                 for (; j < 2 * width; j++)
                 {
                     int next = j + width;
-                    int chars = tokens[j + 1].Start - tokens[j].End;
-                    if (tokens[j].Flag != tokens[next].Flag || tokens[next + 1].Start - tokens[next].End != chars)
+                    ref Token current = ref At(ref tokens, j);
+                    ref Token following = ref At(ref tokens, next);
+                    int chars = At(ref tokens, j + 1).Start - current.End;
+                    if (current.Flag != following.Flag || At(ref tokens, next + 1).Start - following.End != chars)
                         break;
-                    if (!input.Slice(tokens[j].End, chars)
-                        .SequenceEqual(input.Slice(tokens[next].End, chars)))
+                    if (!input.Slice(current.End, chars).SequenceEqual(input.Slice(following.End, chars)))
                         break;
                 }
                 if (j != 2 * width)
                     continue;
-                Span<int> variables = stackalloc int[MaxFields + 1];
+                Span<int> indices = stackalloc int[MaxFields + 1];
+                ref int variables = ref MemoryMarshal.GetReference(indices);
                 int columns = 0;
                 int rows = Math.Min(count / width, 8);
                 for (j = 0; j < width; j++)
                 {
-                    int bytes = tokens[j].End - tokens[j].Start;
-                    var first = input.Slice(tokens[j].Start, bytes);
+                    ref Token token = ref At(ref tokens, j);
+                    int bytes = token.End - token.Start;
+                    var first = input.Slice(token.Start, bytes);
                     for (int r = 1; r < rows; r++)
                     {
-                        int index = j + r * width;
-                        if (tokens[index].End - tokens[index].Start != bytes ||
-                            !first.SequenceEqual(input.Slice(tokens[index].Start, bytes)))
+                        ref Token other = ref At(ref tokens, j + r * width);
+                        if (other.End - other.Start != bytes || !first.SequenceEqual(input.Slice(other.Start, bytes)))
                         {
-                            variables[columns++] = j;
+                            At(ref variables, columns++) = j;
                             break;
                         }
                     }
                 }
                 if (columns == 0)
                     return 0;
-                variables[columns] = variables[0] + width;
-                int prefix = tokens[variables[0]].Start;
+                int firstColumn = variables;
+                At(ref variables, columns) = firstColumn + width;
+                int prefix = At(ref tokens, firstColumn).Start;
                 int worst = 0;
-                Span<Field> fields = stackalloc Field[MaxFields];
+                Span<Field> descriptors = stackalloc Field[MaxFields];
+                ref Field fields = ref MemoryMarshal.GetReference(descriptors);
                 for (j = 0; j < columns; j++)
                 {
-                    Token token = tokens[variables[j]];
-                    int chars = tokens[variables[j + 1]].Start - token.End;
+                    ref Token token = ref At(ref tokens, At(ref variables, j));
+                    int chars = At(ref tokens, At(ref variables, j + 1)).Start - token.End;
                     int p = token.End;
-                    fields[j] = new Field
+                    At(ref fields, j) = new Field
                     {
                         Text = p,
                         Length = chars,
@@ -174,7 +185,7 @@ public static partial class LuminCompressor
                     };
                     worst += chars + (token.Flag ? 5 : 9);
                 }
-                return WriteTemplate(input, n, output, fields, columns, prefix, worst);
+                return WriteTemplate(input, n, output, ref fields, columns, prefix, worst);
             }
             return 0;
         }
@@ -191,18 +202,20 @@ public static partial class LuminCompressor
 #if NET8_0_OR_GREATER
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
 #endif
-        private static int WriteTemplate(ReadOnlySpan<byte> input, int n, Span<byte> output, Span<Field> fields, int columns, int prefix, int worst)
+        private static int WriteTemplate(ReadOnlySpan<byte> input, int n, Span<byte> output, ref Field fields, int columns, int prefix, int worst)
         {
             if ((long)prefix + worst + columns * 2 + 7 >= n)
                 return 0;
-            output[0] = (byte)columns;
+            ref byte src = ref MemoryMarshal.GetReference(input);
+            ref byte target = ref MemoryMarshal.GetReference(output);
+            target = (byte)columns;
             BinaryPrimitives.WriteUInt16LittleEndian(output.Slice(1), (ushort)prefix);
             int dst = 7;
             input.Slice(0, prefix).CopyTo(output.Slice(dst));
             dst += prefix;
             for (int i = 0; i < columns; i++)
             {
-                var f = fields[i];
+                ref Field f = ref At(ref fields, i);
                 BinaryPrimitives.WriteUInt16LittleEndian(output.Slice(dst), (ushort)(f.Length | (f.Flag ? 32768 : 0)));
                 input.Slice(f.Text, f.Length).CopyTo(output.Slice(dst + 2));
                 dst += 2 + f.Length;
@@ -211,16 +224,18 @@ public static partial class LuminCompressor
             int end = n;
             int rows = 0;
             int slack = Math.Max(columns * 5, 16);
+            // One row has room for all separators, up to nine digits per number
+            // and a lookahead byte. A field can emit at most five coded bytes.
             while (end - p >= worst + slack)
             {
                 if (n - dst < columns * 5)
                     return 0;
                 for (int j = 0; j < columns; j++)
                 {
-                    var f = fields[j];
+                    ref Field f = ref At(ref fields, j);
                     if (!f.Flag)
                     {
-                        if (!IsDigit(input[p]) || input[p] == 48 && IsDigit(input[p + 1]))
+                        if (!IsDigit(At(ref src, p)) || At(ref src, p) == 48 && IsDigit(At(ref src, p + 1)))
                             return 0;
                         uint value = 0;
                         int start = p;
@@ -228,29 +243,29 @@ public static partial class LuminCompressor
                         {
                             if (p - start >= 9)
                                 return 0;
-                            value = value * 10 + input[p++] - 48u;
-                        } while (IsDigit(input[p]));
+                            value = value * 10 + At(ref src, p++) - 48u;
+                        } while (IsDigit(At(ref src, p)));
                         if (value < 240)
-                            output[dst++] = (byte)value;
+                            At(ref target, dst++) = (byte)value;
                         else if (value < 4080)
                         {
                             value -= 240;
-                            output[dst++] = (byte)(240 + (value >> 8));
-                            output[dst++] = (byte)value;
+                            At(ref target, dst++) = (byte)(240 + (value >> 8));
+                            At(ref target, dst++) = (byte)value;
                         }
                         else
                         {
-                            output[dst++] = 255;
-                            W32(ref output[0], dst, value);
+                            At(ref target, dst++) = 255;
+                            W32(ref target, dst, value);
                             dst += 4;
                         }
                     }
                     else
                     {
-                        int width = FlagLength(input, p);
+                        int width = FlagLength(ref src, p);
                         if (width == 0)
                             return 0;
-                        output[dst++] = (byte)(width - 4);
+                        At(ref target, dst++) = (byte)(width - 4);
                         p += width;
                     }
                     if (!input.Slice(p, f.Length).SequenceEqual(input.Slice(f.Text, f.Length)))
@@ -263,7 +278,7 @@ public static partial class LuminCompressor
             if (rows < 4 || n - dst <= tail)
                 return 0;
             input.Slice(p).CopyTo(output.Slice(dst));
-            W32(ref output[0], 3, (uint)rows);
+            W32(ref target, 3, (uint)rows);
 
             return dst + tail;
         }
@@ -276,6 +291,7 @@ public static partial class LuminCompressor
             private static ulong[] Make()
             {
                 ulong[] table = new ulong[4080];
+                ref ulong first = ref LuminPackMarshal.DangerousGetArrayDataReference(table);
                 Span<byte> bytes = stackalloc byte[4];
                 for (int i = 0; i < table.Length; i++)
                 {
@@ -283,7 +299,7 @@ public static partial class LuminCompressor
                     if (!Utf8Formatter.TryFormat(i, bytes, out int chars))
                         LuminPackExceptionHelper.ThrowInvalidOperationException();
 
-                    table[i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes) | ((ulong)chars << 32);
+                    At(ref first, i) = BinaryPrimitives.ReadUInt32LittleEndian(bytes) | ((ulong)chars << 32);
                 }
                 return table;
             }
@@ -303,7 +319,9 @@ public static partial class LuminCompressor
             Span<byte> scratch = stackalloc byte[9];
             if (n < TemplateMinimum || size < 7)
                 ThrowInvalidData();
-            int columns = input[0];
+            ref byte src = ref MemoryMarshal.GetReference(input);
+            ref byte target = ref MemoryMarshal.GetReference(output);
+            int columns = src;
             int prefix = BinaryPrimitives.ReadUInt16LittleEndian(input.Slice(1));
             int rows = BinaryPrimitives.ReadInt32LittleEndian(input.Slice(3));
             if (columns < 1 || columns > MaxFields || prefix > size - 7 || rows < 4 || rows > n / columns)
@@ -312,7 +330,8 @@ public static partial class LuminCompressor
                 input.Slice(7, prefix).CopyTo(output);
             int p = 7 + prefix;
             int end = size;
-            Span<Field> fields = stackalloc Field[MaxFields];
+            Span<Field> descriptors = stackalloc Field[MaxFields];
+            ref Field fields = ref MemoryMarshal.GetReference(descriptors);
             int worst = 0;
             for (int j = 0; j < columns; j++)
             {
@@ -323,7 +342,7 @@ public static partial class LuminCompressor
                 int length = code & 32767;
                 if (length > end - p)
                     ThrowInvalidData();
-                fields[j] = new Field { Text = p, Length = length, Flag = code >= 32768 };
+                At(ref fields, j) = new Field { Text = p, Length = length, Flag = code >= 32768 };
                 p += length;
                 worst += length + (code >= 32768 ? 5 : 9);
             }
@@ -335,16 +354,17 @@ public static partial class LuminCompressor
                     ThrowInvalidData();
                 for (int j = 0; j < columns; j++)
                 {
-                    var f = fields[j];
-                    uint value = input[p++];
+                    ref Field f = ref At(ref fields, j);
+                    uint value = At(ref src, p++);
                     if (f.Flag)
                     {
                         if (value > 1)
                             ThrowInvalidData();
                         if (!inspect)
-                            W32(ref output[0], t, value == 0 ? 0x65757274u : 0x736c6166u);
-                        if (!inspect)
-                            output[t + 4] = 101;
+                        {
+                            W32(ref target, t, value == 0 ? 0x65757274u : 0x736c6166u);
+                            At(ref target, t + 4) = 101;
+                        }
                         t += 4 + (int)value;
                     }
                     else
@@ -353,19 +373,19 @@ public static partial class LuminCompressor
                         {
                             if (value == 255)
                             {
-                                value = BinaryPrimitives.ReadUInt32LittleEndian(input.Slice(p));
+                                value = U32(ref src, p);
                                 if (value < 4080 || value > 999999999)
                                     ThrowInvalidData();
                                 p += 4;
                             }
                             else
-                                value = ((value - 240) << 8) + 240 + input[p++];
+                                value = ((value - 240) << 8) + 240 + At(ref src, p++);
                         }
                         if (value < 4080)
                         {
-                            ulong packed = Digits.Table[value];
+                            ulong packed = At(ref LuminPackMarshal.DangerousGetArrayDataReference(Digits.Table), (int)value);
                             if (!inspect)
-                                W32(ref output[0], t, (uint)packed);
+                                W32(ref target, t, (uint)packed);
                             t += (int)(packed >> 32);
                         }
                         else

@@ -47,11 +47,11 @@ public static partial class LuminCompressor
             /// <param name="parent">The head of the internal node queue.</param>
             /// <returns>The selected child weight.</returns>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            static int Pick(Span<int> weight, Span<int> parents, int n, int node, ref int leaf, ref int parent)
+            static int Pick(ref int weight, ref int parents, int n, int node, ref int leaf, ref int parent)
             {
-                int pick = parent == node || leaf < n && weight[leaf] <= weight[parent] ? leaf++ : parent++;
-                parents[pick] = node;
-                return weight[pick];
+                int pick = parent == node || leaf < n && At(ref weight, leaf) <= At(ref weight, parent) ? leaf++ : parent++;
+                At(ref parents, pick) = node;
+                return At(ref weight, pick);
             }
 
             /// <summary>Builds a two-queue Huffman tree, limits the depths, then emits canonical code lengths.</summary>
@@ -63,31 +63,36 @@ public static partial class LuminCompressor
 #if NET8_0_OR_GREATER
             [MethodImpl(MethodImplOptions.AggressiveOptimization)]
 #endif
-            static int Prepare(ReadOnlySpan<byte> input, int n, Span<byte> output, Span<int> table)
+            static int Prepare(ReadOnlySpan<byte> input, int n, Span<byte> output, ref int table)
             {
-                Span<int> a = stackalloc int[4 * 256];
-                a.Clear();
-                Span<int> b = a.Slice(256);
-                Span<int> c = b.Slice(256);
-                Span<int> d = c.Slice(256);
+                // Four independent 256-entry histograms. A byte selects an entry in its own row.
+                Span<int> storage = stackalloc int[4 * 256];
+                storage.Clear();
+                ref int a = ref MemoryMarshal.GetReference(storage);
+                ref int b = ref At(ref a, 256);
+                ref int c = ref At(ref a, 512);
+                ref int d = ref At(ref a, 768);
+                ref byte src = ref MemoryMarshal.GetReference(input);
+                ref byte dst = ref MemoryMarshal.GetReference(output);
                 int cursor = 0;
                 while (n - cursor >= 4)
                 {
-                    a[input[cursor + 0]]++;
-                    b[input[cursor + 1]]++;
-                    c[input[cursor + 2]]++;
-                    d[input[cursor + 3]]++;
+                    At(ref a, At(ref src, cursor))++;
+                    At(ref b, At(ref src, cursor + 1))++;
+                    At(ref c, At(ref src, cursor + 2))++;
+                    At(ref d, At(ref src, cursor + 3))++;
                     cursor += 4;
                 }
                 while (cursor < n)
-                    a[input[cursor++]]++;
-                Span<int> order = stackalloc int[256];
+                    At(ref a, At(ref src, cursor++))++;
+                Span<int> sorted = stackalloc int[256];
+                ref int order = ref MemoryMarshal.GetReference(sorted);
                 int count = 0;
                 for (int j = 0; j < 256; j++)
                 {
-                    int h = a[j] + b[j] + c[j] + d[j];
+                    int h = At(ref a, j) + At(ref b, j) + At(ref c, j) + At(ref d, j);
                     if (h != 0)
-                        order[count++] = (h << 8) | j;
+                        At(ref order, count++) = (h << 8) | j;
                 }
                 if (count < 2)
                     return 0;
@@ -95,42 +100,48 @@ public static partial class LuminCompressor
                 {
                     int max = 0;
                     for (int i = 0; i < 256; i++)
-                        max = Math.Max(max, order[i]);
+                        max = Math.Max(max, At(ref order, i));
                     if ((max >> 8) * 128 < n)
                         return 0;
                 }
 #if NET8_0_OR_GREATER
-                order.Slice(0, count).Sort();
+                sorted.Slice(0, count).Sort();
 #else
                 for (int i = 1; i < count; i++)
                 {
-                    int j = i, value = order[i];
-                    while (j > 0 && order[j - 1] > value)
+                    int j = i, value = At(ref order, i);
+                    while (j > 0 && At(ref order, j - 1) > value)
                     {
-                        order[j] = order[j - 1];
+                        At(ref order, j) = At(ref order, j - 1);
                         j--;
                     }
-                    order[j] = value;
+                    At(ref order, j) = value;
                 }
 #endif
-                Span<int> weight = a;
-                Span<int> tree = a.Slice(512);
+                // With at most 256 leaves, each half of storage holds all 2*count-1 nodes.
+                ref int weight = ref a;
+                ref int tree = ref c;
                 for (int i = 0; i < count; i++)
-                    weight[i] = order[i] >> 8;
+                    At(ref weight, i) = At(ref order, i) >> 8;
                 int leaf = 0, parent = count;
                 int last = 2 * count - 2;
                 for (int i = count; i <= last; i++)
-                    weight[i] = Pick(weight, tree, count, i, ref leaf, ref parent) + Pick(weight, tree, count, i, ref leaf, ref parent);
-                tree[last] = 0;
+                    At(ref weight, i) = Pick(ref weight, ref tree, count, i, ref leaf, ref parent)
+                        + Pick(ref weight, ref tree, count, i, ref leaf, ref parent);
+                At(ref tree, last) = 0;
                 for (int j = last - 1; j >= count; j--)
-                    tree[j] = tree[tree[j]] + 1;
-                Span<int> lengths = stackalloc int[Log + 1];
-                lengths.Clear();
+                {
+                    ref int depth = ref At(ref tree, j);
+                    depth = At(ref tree, depth) + 1;
+                }
+                Span<int> histogram = stackalloc int[Log + 1];
+                histogram.Clear();
+                ref int lengths = ref MemoryMarshal.GetReference(histogram);
                 int occupied = 0;
                 for (int i = 0; i < count; i++)
                 {
-                    int width = Math.Min(Log, 1 + tree[tree[i]]);
-                    lengths[width]++;
+                    int width = Math.Min(Log, 1 + At(ref tree, At(ref tree, i)));
+                    At(ref lengths, width)++;
                     occupied += 1 << (Log - width);
                 }
                 // Clamping deep leaves may overfill the root. Replace a shorter leaf by
@@ -138,41 +149,43 @@ public static partial class LuminCompressor
                 while (occupied > Entries)
                 {
                     int j = Log - 1;
-                    while (lengths[j] == 0)
+                    while (At(ref lengths, j) == 0)
                         j--;
-                    lengths[j]--;
-                    lengths[j + 1] += 2;
-                    lengths[Log]--;
+                    At(ref lengths, j)--;
+                    At(ref lengths, j + 1) += 2;
+                    At(ref lengths, Log)--;
                     occupied--;
                 }
-                Span<int> ncode = stackalloc int[Log + 1];
+                Span<int> codes = stackalloc int[Log + 1];
+                ref int ncode = ref MemoryMarshal.GetReference(codes);
                 int code = 0;
                 for (int i = 1; i <= Log; i++)
                 {
-                    ncode[i] = code;
-                    code = (code + lengths[i]) << 1;
+                    At(ref ncode, i) = code;
+                    code = (code + At(ref lengths, i)) << 1;
                 }
                 int totalBits = 0, len = Log;
-                table.Clear();
                 for (int i = 0; i < count; i++)
                 {
-                    while (lengths[len] == 0)
+                    // Rebalancing preserves the leaf count. An unassigned symbol always
+                    // has an available length in the closed interval [1, len].
+                    while (Unsafe.Add(ref lengths, (nint)(uint)len) == 0)
                         len--;
-                    lengths[len]--;
-                    int sym = (byte)order[i];
-                    table[sym] = len;
-                    totalBits += len * weight[i];
+                    Unsafe.Add(ref lengths, (nint)(uint)len)--;
+                    int sym = (byte)At(ref order, i);
+                    At(ref table, sym) = len;
+                    totalBits += len * At(ref weight, i);
                 }
                 if (totalBits >= 8 * n - 8 * (TableHeader + 64))
                     return 0;
                 for (int i = 0; i < 256; i++)
                 {
-                    len = table[i];
+                    len = At(ref table, i);
                     if (len > 0)
-                        table[i] = (Reverse(ncode[len]++, len) << 6) | len;
+                        At(ref table, i) = (Reverse(Unsafe.Add(ref ncode, (nint)(uint)len)++, len) << 6) | len;
                 }
                 for (int j = 0; j < 256; j += 2)
-                    output[j >> 1] = (byte)((table[j] & 15) | (table[j + 1] << 4));
+                    At(ref dst, j >> 1) = (byte)((At(ref table, j) & 15) | (At(ref table, j + 1) << 4));
                 return totalBits;
             }
 
@@ -192,7 +205,11 @@ public static partial class LuminCompressor
                 ulong pending = 0;
                 while (n >= 5)
                 {
-                    int a = Unsafe.Add(ref table, At(ref source, index + 0)), b = Unsafe.Add(ref table, At(ref source, index + 1)), c = Unsafe.Add(ref table, At(ref source, index + 2)), d = Unsafe.Add(ref table, At(ref source, index + 3)), e = Unsafe.Add(ref table, At(ref source, index + 4));
+                    int a = At(ref table, At(ref source, index));
+                    int b = At(ref table, At(ref source, index + 1));
+                    int c = At(ref table, At(ref source, index + 2));
+                    int d = At(ref table, At(ref source, index + 3));
+                    int e = At(ref table, At(ref source, index + 4));
                     ulong lo = (uint)(a >> 6) | ((ulong)(b >> 6) << a);
                     ulong hi = (uint)(c >> 6) | ((ulong)(d >> 6) << c) | ((ulong)(e >> 6) << (c + d));
                     ulong bits = lo | (hi << (a + b));
@@ -214,7 +231,7 @@ public static partial class LuminCompressor
                 }
                 while (n-- > 0)
                 {
-                    int code = Unsafe.Add(ref table, At(ref source, index++));
+                    int code = At(ref table, At(ref source, index++));
                     pending |= (ulong)(code >> 6) << bit;
                     bit += code & 63;
                     while (bit >= 8)
@@ -235,17 +252,19 @@ public static partial class LuminCompressor
             /// <returns>True when the histogram is too flat for a profitable tree.</returns>
             private static bool Flat(ReadOnlySpan<byte> input, int n)
             {
-                Span<int> v = stackalloc int[256];
-                v.Clear();
+                ref byte src = ref MemoryMarshal.GetReference(input);
+                Span<int> counts = stackalloc int[256];
+                counts.Clear();
+                ref int v = ref MemoryMarshal.GetReference(counts);
                 for (int j = 1; j <= 4; j++)
                 {
-                    var q = input.Slice(j * (n - 256) / 5);
+                    ref byte q = ref At(ref src, j * (n - 256) / 5);
                     for (int k = 0; k < 256; k++)
-                        v[q[k]]++;
+                        At(ref v, At(ref q, k))++;
                 }
                 int collisions = 0;
                 for (int j = 0; j < 256; j++)
-                    collisions += v[j] * v[j];
+                    collisions += At(ref v, j) * At(ref v, j);
                 return collisions < 12000;
             }
 
@@ -261,20 +280,25 @@ public static partial class LuminCompressor
             {
                 if (input.Length < 1024 || input.Length > 1048576 || output.Length < input.Length || input.Overlaps(output))
                     return 0;
-                ref byte src = ref MemoryMarshal.GetReference(input);
-                Span<int> table = stackalloc int[256];
                 if (input.Length >= 8192 && floor > 50 && Flat(input, input.Length))
                     return 0;
-                int n = Prepare(input, input.Length, output, table);
+                ref byte src = ref MemoryMarshal.GetReference(input);
+                ref byte dst = ref MemoryMarshal.GetReference(output);
+                Span<int> table = stackalloc int[256];
+                table.Clear();
+                ref int first = ref MemoryMarshal.GetReference(table);
+                int n = Prepare(input, input.Length, output, ref first);
                 if (n == 0 || ((n + 7) >> 3) + TableHeader + 5 * Lanes + 8 >= input.Length - ((floor * input.Length) >> 8))
                     return 0;
                 int data = TableHeader + 4 * (Lanes - 1);
                 int size = input.Length / Lanes;
                 for (int i = 0; i < Lanes; i++)
                 {
-                    int len = Emit(ref At(ref src, size * i), i == Lanes - 1 ? input.Length - size * i : size, ref output[data], ref table[0]);
+                    int offset = size * i;
+                    int count = i == Lanes - 1 ? input.Length - offset : size;
+                    int len = Emit(ref At(ref src, offset), count, ref At(ref dst, data), ref first);
                     if (i < Lanes - 1)
-                        W32(ref output[0], TableHeader + 4 * i, (uint)len);
+                        W32(ref dst, TableHeader + 4 * i, (uint)len);
                     data += len;
                 }
                 output.Slice(data, Padding).Clear();
@@ -287,34 +311,36 @@ public static partial class LuminCompressor
 #if NET8_0_OR_GREATER
             [MethodImpl(MethodImplOptions.AggressiveOptimization)]
 #endif
-            static void DecodeTable(ReadOnlySpan<byte> lengths, Span<ushort> table)
+            static void DecodeTable(ref byte lengths, ref ushort table)
             {
-                Span<int> bits = stackalloc int[16];
-                bits.Clear();
+                Span<int> counts = stackalloc int[16];
+                counts.Clear();
+                ref int bits = ref MemoryMarshal.GetReference(counts);
                 for (int i = 0; i < TableHeader; i++)
                 {
-                    bits[lengths[i] & 15]++;
-                    bits[lengths[i] >> 4]++;
+                    int pair = At(ref lengths, i);
+                    At(ref bits, pair & 15)++;
+                    At(ref bits, pair >> 4)++;
                 }
-                if ((bits[12] | bits[13] | bits[14] | bits[15]) != 0)
+                if ((At(ref bits, 12) | At(ref bits, 13) | At(ref bits, 14) | At(ref bits, 15)) != 0)
                     ThrowInvalidData();
                 int code = 0;
                 for (int i = 1; i <= Log; i++)
                 {
                     int prev = code;
-                    code = (code + bits[i]) << 1;
-                    bits[i] = prev;
+                    code = (code + At(ref bits, i)) << 1;
+                    At(ref bits, i) = prev;
                 }
                 if (code != Entries * 2)
                     ThrowInvalidData();
                 for (int i = 0; i < 256; i++)
                 {
-                    int len = (lengths[i >> 1] >> ((i & 1) << 2)) & 15;
+                    int len = (At(ref lengths, i >> 1) >> ((i & 1) << 2)) & 15;
                     if (len == 0)
                         continue;
-                    int v = Reverse(bits[len]++, len);
+                    int v = Reverse(At(ref bits, len)++, len);
                     for (; v < Entries; v += 1 << len)
-                        table[v] = (ushort)(len | (i << 8));
+                        At(ref table, v) = (ushort)(len | (i << 8));
                 }
             }
 
@@ -324,9 +350,9 @@ public static partial class LuminCompressor
             /// <param name="table">The symbol lookup table.</param>
             /// <returns>The decoded symbol.</returns>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            static byte Next(ref byte s, ref int bit, Span<ushort> table)
+            static byte Next(ref byte s, ref int bit, ref ushort table)
             {
-                int entry = table[(int)(U32(ref s, bit >> 3) >> (bit & 7)) & (Entries - 1)];
+                int entry = At(ref table, (int)(U32(ref s, bit >> 3) >> (bit & 7)) & (Entries - 1));
                 bit += entry & 63;
                 return (byte)(entry >> 8);
             }
@@ -338,14 +364,14 @@ public static partial class LuminCompressor
             /// <param name="remaining">The number of symbols remaining in the lane.</param>
             /// <param name="table">The symbol lookup table.</param>
             [MethodImpl(MethodImplOptions.NoInlining)]
-            static void Tail(ref byte s, int size, int bit, ref byte dst, int remaining, Span<ushort> table)
+            static void Tail(ref byte s, int size, int bit, ref byte dst, int remaining, ref ushort table)
             {
                 int written = 0;
                 while (remaining-- > 0)
                 {
                     if (bit >= size * 8)
                         ThrowInvalidData();
-                    At(ref dst, written++) = Next(ref s, ref bit, table);
+                    At(ref dst, written++) = Next(ref s, ref bit, ref table);
                 }
                 if ((bit + 7) >> 3 != size || bit > size * 8 || ((bit & 7) != 0 && At(ref s, bit >> 3) >> (bit & 7) != 0))
                     ThrowInvalidData();
@@ -362,19 +388,19 @@ public static partial class LuminCompressor
             private static int Five(ref byte input, int bit, ref byte dst, ref ushort table)
             {
                 ulong word = (U64(ref input, bit >> 3) | (1UL << 63)) >> (bit & 7);
-                int code0 = Unsafe.Add(ref table, (int)word & (Entries - 1));
-                At(ref dst, 0) = (byte)(code0 >> 8);
+                int code0 = At(ref table, (int)word & (Entries - 1));
+                dst = (byte)(code0 >> 8);
                 word >>= code0;
-                int code1 = Unsafe.Add(ref table, (int)word & (Entries - 1));
+                int code1 = At(ref table, (int)word & (Entries - 1));
                 At(ref dst, 1) = (byte)(code1 >> 8);
                 word >>= code1;
-                int code2 = Unsafe.Add(ref table, (int)word & (Entries - 1));
+                int code2 = At(ref table, (int)word & (Entries - 1));
                 At(ref dst, 2) = (byte)(code2 >> 8);
                 word >>= code2;
-                int code3 = Unsafe.Add(ref table, (int)word & (Entries - 1));
+                int code3 = At(ref table, (int)word & (Entries - 1));
                 At(ref dst, 3) = (byte)(code3 >> 8);
                 word >>= code3;
-                int code4 = Unsafe.Add(ref table, (int)word & (Entries - 1));
+                int code4 = At(ref table, (int)word & (Entries - 1));
                 At(ref dst, 4) = (byte)(code4 >> 8);
                 word >>= code4;
                 return (bit & ~7) + BitOperations.LeadingZeroCount(word);
@@ -394,8 +420,9 @@ public static partial class LuminCompressor
                     ThrowInvalidData();
                 ref byte s = ref MemoryMarshal.GetReference(input);
                 ref byte dst = ref MemoryMarshal.GetReference(output);
-                Span<ushort> table = stackalloc ushort[Entries];
-                DecodeTable(input, table);
+                Span<ushort> entries = stackalloc ushort[Entries];
+                ref ushort table = ref MemoryMarshal.GetReference(entries);
+                DecodeTable(ref s, ref table);
                 int p = front;
                 int end = input.Length - Padding;
                 int width = output.Length / Lanes;
@@ -490,36 +517,36 @@ public static partial class LuminCompressor
                     int barrier = at + run;
                     do
                     {
-                        bit0 = Five(ref At(ref s, lane0), bit0, ref At(ref dst, 0 * width + at), ref table[0]);
-                        bit1 = Five(ref At(ref s, lane1), bit1, ref At(ref dst, 1 * width + at), ref table[0]);
-                        bit2 = Five(ref At(ref s, lane2), bit2, ref At(ref dst, 2 * width + at), ref table[0]);
-                        bit3 = Five(ref At(ref s, lane3), bit3, ref At(ref dst, 3 * width + at), ref table[0]);
-                        bit4 = Five(ref At(ref s, lane4), bit4, ref At(ref dst, 4 * width + at), ref table[0]);
-                        bit5 = Five(ref At(ref s, lane5), bit5, ref At(ref dst, 5 * width + at), ref table[0]);
-                        bit6 = Five(ref At(ref s, lane6), bit6, ref At(ref dst, 6 * width + at), ref table[0]);
-                        bit7 = Five(ref At(ref s, lane7), bit7, ref At(ref dst, 7 * width + at), ref table[0]);
-                        bit8 = Five(ref At(ref s, lane8), bit8, ref At(ref dst, 8 * width + at), ref table[0]);
-                        bit9 = Five(ref At(ref s, lane9), bit9, ref At(ref dst, 9 * width + at), ref table[0]);
-                        bit10 = Five(ref At(ref s, lane10), bit10, ref At(ref dst, 10 * width + at), ref table[0]);
-                        bit11 = Five(ref At(ref s, lane11), bit11, ref At(ref dst, 11 * width + at), ref table[0]);
-                        bit12 = Five(ref At(ref s, lane12), bit12, ref At(ref dst, 12 * width + at), ref table[0]);
+                        bit0 = Five(ref At(ref s, lane0), bit0, ref At(ref dst, 0 * width + at), ref table);
+                        bit1 = Five(ref At(ref s, lane1), bit1, ref At(ref dst, 1 * width + at), ref table);
+                        bit2 = Five(ref At(ref s, lane2), bit2, ref At(ref dst, 2 * width + at), ref table);
+                        bit3 = Five(ref At(ref s, lane3), bit3, ref At(ref dst, 3 * width + at), ref table);
+                        bit4 = Five(ref At(ref s, lane4), bit4, ref At(ref dst, 4 * width + at), ref table);
+                        bit5 = Five(ref At(ref s, lane5), bit5, ref At(ref dst, 5 * width + at), ref table);
+                        bit6 = Five(ref At(ref s, lane6), bit6, ref At(ref dst, 6 * width + at), ref table);
+                        bit7 = Five(ref At(ref s, lane7), bit7, ref At(ref dst, 7 * width + at), ref table);
+                        bit8 = Five(ref At(ref s, lane8), bit8, ref At(ref dst, 8 * width + at), ref table);
+                        bit9 = Five(ref At(ref s, lane9), bit9, ref At(ref dst, 9 * width + at), ref table);
+                        bit10 = Five(ref At(ref s, lane10), bit10, ref At(ref dst, 10 * width + at), ref table);
+                        bit11 = Five(ref At(ref s, lane11), bit11, ref At(ref dst, 11 * width + at), ref table);
+                        bit12 = Five(ref At(ref s, lane12), bit12, ref At(ref dst, 12 * width + at), ref table);
                         at += 5;
                     } while (at <= barrier - 5);
                 }
 #endif
-                Tail(ref At(ref s, lane0), bytes0, bit0, ref At(ref dst, 0 * width + at), width - at, table);
-                Tail(ref At(ref s, lane1), bytes1, bit1, ref At(ref dst, 1 * width + at), width - at, table);
-                Tail(ref At(ref s, lane2), bytes2, bit2, ref At(ref dst, 2 * width + at), width - at, table);
-                Tail(ref At(ref s, lane3), bytes3, bit3, ref At(ref dst, 3 * width + at), width - at, table);
-                Tail(ref At(ref s, lane4), bytes4, bit4, ref At(ref dst, 4 * width + at), width - at, table);
-                Tail(ref At(ref s, lane5), bytes5, bit5, ref At(ref dst, 5 * width + at), width - at, table);
-                Tail(ref At(ref s, lane6), bytes6, bit6, ref At(ref dst, 6 * width + at), width - at, table);
-                Tail(ref At(ref s, lane7), bytes7, bit7, ref At(ref dst, 7 * width + at), width - at, table);
-                Tail(ref At(ref s, lane8), bytes8, bit8, ref At(ref dst, 8 * width + at), width - at, table);
-                Tail(ref At(ref s, lane9), bytes9, bit9, ref At(ref dst, 9 * width + at), width - at, table);
-                Tail(ref At(ref s, lane10), bytes10, bit10, ref At(ref dst, 10 * width + at), width - at, table);
-                Tail(ref At(ref s, lane11), bytes11, bit11, ref At(ref dst, 11 * width + at), width - at, table);
-                Tail(ref At(ref s, lane12), bytes12, bit12, ref At(ref dst, 12 * width + at), output.Length - 12 * width - at, table);
+                Tail(ref At(ref s, lane0), bytes0, bit0, ref At(ref dst, 0 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane1), bytes1, bit1, ref At(ref dst, 1 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane2), bytes2, bit2, ref At(ref dst, 2 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane3), bytes3, bit3, ref At(ref dst, 3 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane4), bytes4, bit4, ref At(ref dst, 4 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane5), bytes5, bit5, ref At(ref dst, 5 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane6), bytes6, bit6, ref At(ref dst, 6 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane7), bytes7, bit7, ref At(ref dst, 7 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane8), bytes8, bit8, ref At(ref dst, 8 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane9), bytes9, bit9, ref At(ref dst, 9 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane10), bytes10, bit10, ref At(ref dst, 10 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane11), bytes11, bit11, ref At(ref dst, 11 * width + at), width - at, ref table);
+                Tail(ref At(ref s, lane12), bytes12, bit12, ref At(ref dst, 12 * width + at), output.Length - 12 * width - at, ref table);
             }
         }
     }

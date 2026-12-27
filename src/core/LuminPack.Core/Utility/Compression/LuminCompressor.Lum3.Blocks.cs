@@ -66,7 +66,7 @@ public static partial class LuminCompressor
                     if (count > 0)
                     {
                         int commands = count / 4;
-                        Split(ref tmp[size - count], ref planes[0], commands);
+                        Split(ref At(ref MemoryMarshal.GetReference(tmp), size - count), ref MemoryMarshal.GetReference(planes), commands);
                         for (int j = 0; j < 4; j++)
                         {
                             var plane = planes.Slice(j * commands, commands);
@@ -175,7 +175,7 @@ public static partial class LuminCompressor
                         int commands = count / 4;
                         for (int j = 0; j < 4; j++)
                             ReadStream(ref input, planes.Slice(j * commands), commands, j >= 2);
-                        Join(ref tmp[data], ref planes[0], commands);
+                        Join(ref At(ref MemoryMarshal.GetReference(tmp), data), ref MemoryMarshal.GetReference(planes), commands);
                         Decode<WideProfile>(tmp.Slice(0, data + count), inspect ? default : output.Slice(offset, size), size, inspect, count);
                     }
                     offset += size;

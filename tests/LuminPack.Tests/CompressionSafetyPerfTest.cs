@@ -12,6 +12,8 @@ internal static class CompressionSafetyPerfTest
     public static void Run(List<string> results)
     {
         RunCase(results, nameof(TurboFrames), TurboFrames);
+        RunCase(results, nameof(TurboEntropyTables), TurboEntropyTables);
+        RunCase(results, nameof(TurboTemplateFieldLimit), TurboTemplateFieldLimit);
         RunCase(results, nameof(RejectMalformedLum3), RejectMalformedLum3);
         RunCase(results, nameof(LargeWindowMaintainsCompressionAndRoundTrips),
             LargeWindowMaintainsCompressionAndRoundTrips);
@@ -72,6 +74,50 @@ internal static class CompressionSafetyPerfTest
                     Assert(frame.AsSpan().SequenceEqual(LuminCompressor.Compress(raw)), "Turbo must be the default.");
             }
         }
+    }
+
+    /// <summary>Exercises packed lengths, a Huffman literal stream and a partial final lane.</summary>
+    private static void TurboEntropyTables()
+    {
+        byte[] raw = BuildPseudoRandomPayload(131113);
+        for (int i = 0; i < raw.Length; i++)
+            raw[i] = i >= 11 && i % 11 < 7 ? raw[i - 11] : (byte)(raw[i] & 15);
+
+        byte[] frame = LuminCompressor.Compress(raw);
+        // Nine frame bytes, eight block bytes and the first stream size precede the code lengths.
+        const int table = 21;
+        Assert(frame[8] == 6 && frame[12] < 128 && WireBytes.Read<int>(frame.AsSpan(17)) != 0,
+            "Expected a Huffman-coded literal stream without delta filtering.");
+        byte[] guarded = new byte[raw.Length + 2];
+        guarded.AsSpan().Fill(0xDB);
+        Assert(LuminCompressor.Decompress(frame, guarded.AsSpan(1, raw.Length)) == raw.Length &&
+            guarded.AsSpan(1, raw.Length).SequenceEqual(raw), "Entropy stream did not round trip.");
+        Assert(guarded[0] == 0xDB && guarded[^1] == 0xDB, "Entropy decoder wrote outside the output.");
+
+        foreach (byte pair in new byte[] { 0xFF, 0x11, 0 })
+        {
+            frame.AsSpan(table, 128).Fill(pair);
+            ExpectInvalidFrame(frame, "Invalid, oversubscribed or empty code lengths were accepted.");
+        }
+    }
+
+    /// <summary>Fills all 32 variable slots and exercises the extra delimiter after the last field.</summary>
+    private static void TurboTemplateFieldLimit()
+    {
+        var text = new System.Text.StringBuilder();
+        for (int row = 0; row < 64; row++)
+        {
+            // A unique first separator prevents a shorter repeating prefix.
+            for (int column = 0; column < 31; column++)
+                text.Append(row * 127 + column).Append(column == 0 ? '|' : ',');
+            text.Append((row & 1) == 0 ? "true;" : "false;");
+        }
+        byte[] raw = System.Text.Encoding.ASCII.GetBytes(text.ToString());
+        byte[] frame = LuminCompressor.Compress(raw);
+        Assert(frame[8] == 9 && frame[9] == 32, "Expected a full-width template.");
+        Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(raw), "Template did not round trip.");
+        frame[9] = 33;
+        ExpectInvalidFrame(frame, "Template exceeded the descriptor table.");
     }
 
     /// <summary>Checks reserved modes, malformed command streams and automatic expansion limits.</summary>

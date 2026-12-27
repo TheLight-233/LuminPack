@@ -38,16 +38,17 @@ public static partial class LuminCompressor
 
         /// <summary>Validates framing before output allocation. The caller already checked the signature.</summary>
         /// <param name="frame">The complete compressed frame.</param>
+        /// <param name="mode">The validated representation of the frame body.</param>
         /// <returns>The declared number of output bytes.</returns>
-        private static int ReadHeader(ReadOnlySpan<byte> frame)
+        private static int ReadHeader(ReadOnlySpan<byte> frame, out Mode mode)
         {
             if (frame.Length < Header)
                 ThrowInvalidData();
             int n = BinaryPrimitives.ReadInt32LittleEndian(frame.Slice(4));
             int size = frame.Length - Header;
-            int mode = frame[8];
-            if ((uint)n > int.MaxValue - Header || (mode == 0 ? n != size :
-                size >= n || size == 0 || n < (mode == 1 ? 32 : 64) || mode == 10 || mode > 11))
+            mode = (Mode)At(ref MemoryMarshal.GetReference(frame), 8);
+            if ((uint)n > int.MaxValue - Header || (mode == Mode.Raw ? n != size :
+                size >= n || size == 0 || n < (mode == Mode.Split ? 32 : 64) || (byte)mode == 10 || mode > Mode.Narrow))
                 ThrowInvalidData();
             return n;
         }
@@ -58,12 +59,12 @@ public static partial class LuminCompressor
         /// <returns>The validated output length.</returns>
         internal static int Inspect(ReadOnlySpan<byte> frame, bool automatic)
         {
-            int n = ReadHeader(frame);
+            int n = ReadHeader(frame, out Mode mode);
             if (n > (long)(frame.Length - Header) * 255)
             {
                 if (automatic && n > 64 * 1024 * 1024)
                     ThrowInvalidData();
-                DecodeBody(frame.Slice(Header), default, (Mode)frame[8], n, true);
+                DecodeBody(frame.Slice(Header), default, mode, n, true);
             }
             return n;
         }
@@ -79,12 +80,13 @@ public static partial class LuminCompressor
             BinaryPrimitives.WriteUInt32LittleEndian(destination, Signature);
             BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(4), n);
             Span<byte> body = destination.Slice(Header, n);
+            ref byte modeByte = ref At(ref MemoryMarshal.GetReference(destination), 8);
             if (n >= 64)
             {
                 int size = TryStructured(source, body, out Mode selected);
                 if (size > 0)
                 {
-                    destination[8] = (byte)selected;
+                    modeByte = (byte)selected;
                     return Header + size;
                 }
             }
@@ -111,11 +113,11 @@ public static partial class LuminCompressor
                 }
                 if (size > 0)
                 {
-                    destination[8] = (byte)mode;
+                    modeByte = (byte)mode;
                     return Header + size;
                 }
             }
-            destination[8] = (byte)Mode.Raw;
+            modeByte = (byte)Mode.Raw;
             source.CopyTo(body);
             return n + Header;
         }
@@ -126,12 +128,12 @@ public static partial class LuminCompressor
         /// <returns>The number of bytes restored.</returns>
         internal static int Decompress(ReadOnlySpan<byte> source, Span<byte> destination)
         {
-            int n = ReadHeader(source);
+            int n = ReadHeader(source, out Mode mode);
             if (destination.Length < n)
                 ThrowInsufficientBuffer();
             if (source.Overlaps(destination))
                 LuminPackExceptionHelper.ThrowArgumentException("Decompression requires disjoint buffers.", nameof(destination));
-            DecodeBody(source.Slice(Header), destination.Slice(0, n), (Mode)source[8], n, false);
+            DecodeBody(source.Slice(Header), destination.Slice(0, n), mode, n, false);
             return n;
         }
 
@@ -166,12 +168,13 @@ public static partial class LuminCompressor
             RestoreStructured(input, output, mode, n, inspect);
         }
 
-        /// <summary>Addresses a byte relative to a validated span reference.</summary>
-        /// <param name="b">The base byte reference.</param>
-        /// <param name="offset">The signed byte displacement.</param>
-        /// <returns>A reference to the selected byte.</returns>
+        /// <summary>Indexes a validated range with a nonnegative element offset.</summary>
+        /// <typeparam name="T">The element stored in the range.</typeparam>
+        /// <param name="b">The first element of the range.</param>
+        /// <param name="offset">The nonnegative element index.</param>
+        /// <returns>A reference to the selected element.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte At(ref byte b, int offset) => ref Unsafe.Add(ref b, offset);
+        private static ref T At<T>(ref T b, int offset) => ref Unsafe.Add(ref b, (nint)(uint)offset);
 
         /// <summary>Reads a little-endian word from a validated four-byte range.</summary>
         /// <param name="b">The base byte reference.</param>
