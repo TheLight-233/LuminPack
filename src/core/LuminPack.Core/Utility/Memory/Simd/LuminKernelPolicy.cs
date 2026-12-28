@@ -13,14 +13,14 @@ namespace LuminPack.Code
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool UseNativeLayout(int count) => count >= NativeLayoutMinimumCount;
 
-        /// <summary>Gets the upper bound of the inline short-copy path.</summary>
+        /// <summary>Gets the upper bound of the short-copy path shared with Burst.</summary>
         public const uint ShortCopyLimit = 32;
 
         /// <summary>Gets the historical narrow-lane upper bound retained for external callers.</summary>
-        /// <remarks>The short path no longer extends past <see cref="ShortCopyLimit"/>.</remarks>
+        /// <remarks>The shared short path does not extend past <see cref="ShortCopyLimit"/>.</remarks>
         public const uint NarrowCopyLimit = 128;
 
-        /// <summary>Selects the established bounded short-copy path; false retains the caller's native block copy.</summary>
+        /// <summary>Selects the shared short-copy path. Other sizes use the calling backend's dispatch policy.</summary>
         /// <param name="is64Bit">Whether fixed wide typed storage is permitted.</param>
         /// <param name="has128">128-bit support.</param>
         /// <param name="has256">256-bit support; retained for source compatibility, no longer changes the selection.</param>
@@ -30,6 +30,12 @@ namespace LuminPack.Code
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool UseShortCopy(bool is64Bit, bool has128, bool has256, bool has512, uint count)
             => is64Bit && has128 && count <= ShortCopyLimit;
+
+        // Managed 33-63 byte copies are separate from the shared short path. In paired .NET 10/11 probes
+        // (runs 52251912952 and 52252219849), fixed 64-byte copies on Zen 5 took 1.15-1.24x stock time
+        // and an Intel AVX-512 UTF-16 writer took over 10x on .NET 10 FullOpts. Preserve those fallbacks.
+        // On ARM64, use the middle lane at offset 32 to avoid a second unaligned pair above 48 bytes.
+        // The final managed range is exercised by run 52253105855.
 
         // Copy ranges for reused destinations, measured by LuminPack's own CI 57 probes (.NET 10 FullOpts, one
         // cache-resident target, source offset 4). Values are kernel time / runtime block copy time, median of nine rounds;

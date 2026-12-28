@@ -18,8 +18,9 @@ public static partial class LuminPackMarshal
     /// <remarks>
     /// The caller supplies valid ranges; this method does not perform bounds checks or provide
     /// memmove, atomic or volatile semantics. Managed references stay tracked. On modern 64-bit
-    /// SIMD targets, blocks through 32 bytes use bounded cached accesses. Larger reused blocks use
-    /// destination-aligned 256-bit or 512-bit stores over the ranges measured for the processor class
+    /// SIMD targets, blocks through 32 bytes use bounded cached accesses. On selected .NET 10+ ARM64
+    /// and x64 processors, reused disjoint blocks of 33 to 63 bytes use fixed-width copies at each end.
+    /// Larger reused blocks use destination-aligned 256-bit or 512-bit stores over the measured ranges
     /// (<see cref="global::LuminPack.Code.LuminKernelPolicy"/> records the measurements). Other lengths, older targets,
     /// 32-bit targets and unsupported hardware retain <c>Unsafe.CopyBlockUnaligned</c>.
     /// An explicitly registered netstandard2.1 native copy hook may handle complete blocks of at least sixteen bytes on 64-bit.
@@ -465,6 +466,31 @@ public static partial class LuminPackMarshal
 
             if (!destinationIsNew)
             {
+#if NET10_0_OR_GREATER
+                if (!collection && byteCount is > 32 and < 64 &&
+                    (AdvSimd.Arm64.IsSupported || (Avx2.IsSupported &&
+                        (!Avx512F.IsSupported || MemoryProfile.Processor == LuminKernelPolicy.ProcessorClass.AmdZen5))))
+                {
+                    // Through 48 bytes, the 32-byte head and 16-byte tail meet or overlap.
+                    // All repeated stores read the same bytes from the disjoint source.
+                    Unsafe.CopyBlockUnaligned(ref destination, ref src, 32);
+                    if (Avx2.IsSupported && byteCount > 48)
+                    {
+                        nuint tail = byteCount - 32;
+                        Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref destination, tail), ref Unsafe.Add(ref src, tail), 32);
+                    }
+                    else
+                    {
+                        // Keep the middle ARM64 lane at offset 32 for unaligned lengths above 48.
+                        if (byteCount > 48)
+                            Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref destination, 32), ref Unsafe.Add(ref src, 32), 16);
+                        nuint tail = byteCount - 16;
+                        Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref destination, tail), ref Unsafe.Add(ref src, tail), 16);
+                    }
+                    return;
+                }
+#endif
+
                 // The short path above handled zero bytes, the only width an unused range matches.
                 if (Vector512.IsHardwareAccelerated && MemoryProfile.Copy.Wide(byteCount))
                 {
