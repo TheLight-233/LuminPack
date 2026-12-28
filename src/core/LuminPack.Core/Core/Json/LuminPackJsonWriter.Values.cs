@@ -957,21 +957,22 @@ namespace LuminPack.Core
         /// <summary>Formats a complete quoted GUID into the current UTF-16 window when it fits.</summary>
         /// <param name="value">The GUID in its default 36-character representation.</param>
         /// <returns>Whether the entire value and its separator were written.</returns>
-        private unsafe bool TryWriteGuidUtf16(Guid value)
+        private bool TryWriteGuidUtf16(Guid value)
         {
             int separator = IsFirstElement ? 0 : 1;
             const int digits = 36;
             int byteCount = (separator + digits + 2) * sizeof(char);
             nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
-            if (Buffer.Length < byteCount || offset > (uint)(Buffer.Length - byteCount) || ((nuint)Unsafe.AsPointer(ref Current) & 1) != 0)
+            if (Buffer.Length < byteCount || offset > (uint)(Buffer.Length - byteCount) || ((nuint)LuminPackMarshal.AddressOf(ref Current) & 1) != 0)
                 return false;
 
             Span<char> destination = MemoryMarshal.Cast<byte, char>(Buffer.Slice((int)offset, byteCount));
+            ref char first = ref MemoryMarshal.GetReference(destination);
             if (separator != 0)
-                destination[0] = (char)Comma;
-            destination[separator] = (char)Quote;
+                first = (char)Comma;
+            Unsafe.Add(ref first, separator) = (char)Quote;
             value.TryFormat(destination.Slice(separator + 1, digits), out _);
-            destination[^1] = (char)Quote;
+            Unsafe.Add(ref first, destination.Length - 1) = (char)Quote;
             Advance(byteCount);
             IsFirstElement = false;
             return true;
@@ -1376,12 +1377,12 @@ namespace LuminPack.Core
         /// <param name="separator">One for a required leading comma, otherwise zero.</param>
         /// <returns>The bounded byte window, or an empty span on a miss.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private unsafe Span<byte> GetQuotedScalarWindow<TCodeUnit>(int maxTextLength, int separator) where TCodeUnit : unmanaged
+        private Span<byte> GetQuotedScalarWindow<TCodeUnit>(int maxTextLength, int separator) where TCodeUnit : unmanaged
         {
             int capacity = (separator + maxTextLength + 2) * Unsafe.SizeOf<TCodeUnit>();
             nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
             if (Buffer.Length < capacity || offset > (uint)(Buffer.Length - capacity) ||
-                (typeof(TCodeUnit) == typeof(char) && ((nuint)Unsafe.AsPointer(ref Current) & 1) != 0))
+                (typeof(TCodeUnit) == typeof(char) && ((nuint)LuminPackMarshal.AddressOf(ref Current) & 1) != 0))
                 return default;
 
             return Buffer.Slice((int)offset, capacity);

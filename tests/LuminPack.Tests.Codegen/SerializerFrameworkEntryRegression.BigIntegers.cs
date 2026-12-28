@@ -132,7 +132,7 @@ internal static partial class SerializerFrameworkEntryRegression
                 "BigInteger binary writing ignored the actual framework reference.");
             bool word = span && !ReferenceEquals(compilation, spanOnly);
             Require(files.Any(text => text.Contains("value.GetBitLength()", StringComparison.Ordinal)) == word &&
-                files.Any(text => text.Contains("WriteInt128LittleEndian(", StringComparison.Ordinal)) == word,
+                files.Any(text => text.Contains("GetReference(digits),", StringComparison.Ordinal)) == word,
                 "The short BigInteger writer ignored the referenced bit-count API.");
             Require(files.Any(text => text.Contains("var payload = reader.Buffer.Slice(reader.Position, length);", StringComparison.Ordinal)) ==
                 ReferenceEquals(compilation, portable), "BigInteger binary reading ignored the referenced reader cursor.");

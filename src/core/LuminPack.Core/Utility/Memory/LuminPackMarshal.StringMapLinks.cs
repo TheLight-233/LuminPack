@@ -44,7 +44,7 @@ public static partial class LuminPackMarshal
                 // ldarg.1, callvirt String.GetNonRandomizedHashCode, ret. The method token is module-local.
                 if (target is null || target.Module != method.Module ||
                     method.GetMethodBody()?.GetILAsByteArray() is not [0x03, 0x6f, _, _, _, _, 0x2a] il ||
-                    System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(2)) != target.MetadataToken)
+                    Core.LuminPackReader.ReadInt32LittleEndian(il.AsSpan(2)) != target.MetadataToken)
                     return null;
                 const string sample = "a\0\u00e9\u4e2d";
                 return NonRandomizedHash(sample) == comparer.GetHashCode(sample) ? comparer : null;

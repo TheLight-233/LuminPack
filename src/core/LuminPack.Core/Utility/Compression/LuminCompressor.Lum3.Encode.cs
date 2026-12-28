@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -223,8 +222,7 @@ public static partial class LuminCompressor
                     ushort bits = (ushort)(((distance - 1) & 255) | (literalCode << 8)
                         | (matchCode << 11) | (extra << 15));
                     command -= 2;
-                    Unsafe.WriteUnaligned(ref At(ref dst, command),
-                        BitConverter.IsLittleEndian ? bits : BinaryPrimitives.ReverseEndianness(bits));
+                    LuminPackWriter.Write(ref At(ref dst, command), LuminPackEndian.LittleEndian(bits));
                 }
                 else if (wide)
                 {

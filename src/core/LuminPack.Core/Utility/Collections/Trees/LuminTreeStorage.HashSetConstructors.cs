@@ -92,7 +92,7 @@ public static partial class LuminTreeStorage
     {
         internal static readonly bool Available = Check(Probe);
 
-        internal static readonly bool CanCopyEmpty = Available && IntPtr.Size == 8 &&
+        internal static readonly bool CanCopyEmpty = Available && Unsafe.SizeOf<IntPtr>() == 8 &&
             Environment.Version is { Major: 10 or 11, Minor: 0 } && Check(ProbeEmptyCopy);
 
         /// <summary>Reuses the default comparer state of the empty integer set in a distinct instance.</summary>

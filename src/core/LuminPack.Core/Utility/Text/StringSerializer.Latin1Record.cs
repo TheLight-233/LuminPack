@@ -600,10 +600,7 @@ public static partial class StringSerializer
 
             // Overlap by at most 15 characters to align the next stores. The offset remains valid
             // after relocation because every load and store still uses a managed reference.
-            unsafe
-            {
-                i = 64 - ((nuint)Unsafe.AsPointer(ref destination) & 15);
-            }
+            i = 64 - ((nuint)LuminPackMarshal.AddressOf(ref destination) & 15);
             nuint lastBlock = length - 64;
             while (i <= lastBlock)
             {
@@ -1065,11 +1062,8 @@ public static partial class StringSerializer
             if (length >= 128)
             {
                 WidenLatin1Block128(ref source, ref destination, 0);
-                unsafe
-                {
-                    // Skip 1 to 16 initialized code units to reach the next 32-byte boundary.
-                    i = 16 - (((nuint)Unsafe.AsPointer(ref destination) >> 1) & 15);
-                }
+                // Skip 1 to 16 initialized code units to reach the next 32-byte boundary.
+                i = 16 - (((nuint)LuminPackMarshal.AddressOf(ref destination) >> 1) & 15);
             }
             for (; i + 64 <= length; i += 64)
             {

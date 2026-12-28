@@ -249,7 +249,7 @@ internal static class ContiguousOwnerFile
         void VariableWindow(CodeWriter w, PayloadRenderModel record)
         {
             w.Line("int room = writer.RecordRoom();");
-            w.Line("if (global::System.IntPtr.Size == 8 && " + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + " && room > 0)");
+            w.Line("if (global::System.Runtime.CompilerServices.Unsafe.SizeOf<global::System.IntPtr>() == 8 && " + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + " && room > 0)");
             w.Open();
             w.Line("ref byte cursor = ref writer.Cursor;");
             w.Line("ref byte limit = ref " + Unsafe + ".Add(ref cursor, room);");

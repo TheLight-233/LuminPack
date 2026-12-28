@@ -452,8 +452,8 @@ namespace LuminPack.Core
                 uint room = PrefixRoom();
 #if NET8_0_OR_GREATER
                 if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 &&
-                    values.Length >= 2 && values[0] is { Length: >= 8 and <= 16 } first &&
-                    values[1] is { Length: >= 8 and <= 16 } second &&
+                    values.Length >= 2 && MemoryMarshal.GetReference(values) is { Length: >= 8 and <= 16 } first &&
+                    Unsafe.Add(ref MemoryMarshal.GetReference(values), 1) is { Length: >= 8 and <= 16 } second &&
                     room >= 2 * sizeof(int) + (uint)(first.Length + second.Length) * sizeof(char))
                 {
                     int width = TryWriteShortLatin1Pair(ref Current, first, second);
@@ -487,7 +487,7 @@ namespace LuminPack.Core
         {
             do
             {
-                default(TCodec).Write(ref this, values[index++]);
+                default(TCodec).Write(ref this, Unsafe.Add(ref MemoryMarshal.GetReference(values), index++));
                 Advance(WriteUtf16Run(ref Current, PrefixRoom(), values, ref index));
             } while (index < values.Length);
         }
@@ -519,7 +519,7 @@ namespace LuminPack.Core
                     AdvanceProven(WriteUtf16Run(ref Current, position < limit ? limit - position : 0, values, ref index));
                     if (index == values.Length)
                         return;
-                    string? value = values[index++];
+                    string? value = Unsafe.Add(ref MemoryMarshal.GetReference(values), index++);
                     CheckBuffer();
                     default(TCodec).Write(ref this, value);
                 }
@@ -1422,7 +1422,7 @@ namespace LuminPack.Core
             where TValue : unmanaged
         {
             if (!ConstantStringProfile<TOptions>() || !UsesUtf16LengthRecords<TOptions>() ||
-                !Vector128.IsHardwareAccelerated || IntPtr.Size != 8 || Unsafe.SizeOf<TValue>() > sizeof(long) ||
+                !Vector128.IsHardwareAccelerated || Unsafe.SizeOf<IntPtr>() != 8 || Unsafe.SizeOf<TValue>() > sizeof(long) ||
                 count <= 0 || count > keys.Length || count > values.Length)
                 return false;
 
@@ -1527,6 +1527,8 @@ namespace LuminPack.Core
             where TCodec : struct, ILuminPackStringCodec where TUnit : unmanaged where TFraming : struct
         {
             values = values.Slice(0, keys.Length);
+            ref string? firstKey = ref MemoryMarshal.GetReference(keys);
+            ref string? firstValue = ref MemoryMarshal.GetReference(values);
             int index = 0;
             if (typeof(TUnit) == typeof(char) && typeof(TFraming) == typeof(LengthStringFraming))
             {
@@ -1538,16 +1540,16 @@ namespace LuminPack.Core
                     if (index >= keys.Length)
                         return;
                     CheckBuffer();
-                    default(TCodec).Write(ref this, keys[index]);
-                    default(TCodec).Write(ref this, values[index++]);
+                    default(TCodec).Write(ref this, Unsafe.Add(ref firstKey, index));
+                    default(TCodec).Write(ref this, Unsafe.Add(ref firstValue, index++));
                 }
             }
 
             for (; index < keys.Length; index++)
             {
                 CheckBuffer();
-                default(TCodec).Write(ref this, keys[index]);
-                default(TCodec).Write(ref this, values[index]);
+                default(TCodec).Write(ref this, Unsafe.Add(ref firstKey, index));
+                default(TCodec).Write(ref this, Unsafe.Add(ref firstValue, index));
             }
         }
 
@@ -1573,6 +1575,8 @@ namespace LuminPack.Core
             where TCodec : struct, ILuminPackStringCodec where TUnit : unmanaged where TFraming : struct
         {
             values = values.Slice(0, keys.Length);
+            ref string? firstKey = ref MemoryMarshal.GetReference(keys);
+            ref string? firstValue = ref MemoryMarshal.GetReference(values);
             int index = 0;
 #if NET8_0_OR_GREATER
             if (allowRuns && (typeof(TUnit) == typeof(char) && typeof(TFraming) == typeof(LengthStringFraming)))
@@ -1583,16 +1587,16 @@ namespace LuminPack.Core
                     if (index >= keys.Length)
                         return;
 
-                    default(TCodec).Write(ref this, keys[index]);
-                    default(TCodec).Write(ref this, values[index++]);
+                    default(TCodec).Write(ref this, Unsafe.Add(ref firstKey, index));
+                    default(TCodec).Write(ref this, Unsafe.Add(ref firstValue, index++));
                 }
                 return;
             }
 #endif
             for (; index < keys.Length; index++)
             {
-                default(TCodec).Write(ref this, keys[index]);
-                default(TCodec).Write(ref this, values[index]);
+                default(TCodec).Write(ref this, Unsafe.Add(ref firstKey, index));
+                default(TCodec).Write(ref this, Unsafe.Add(ref firstValue, index));
             }
         }
 
@@ -1791,7 +1795,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length)
             {
-                string? first = values[index];
+                string? first = Unsafe.Add(ref MemoryMarshal.GetReference(values), index);
                 if (first is null)
                     return AdvSimd.Arm64.IsSupported ? WriteTinyUtf16Run(ref current, room, values, ref index) :
                         WriteGeneralUtf16Run(ref current, room, values, ref index);

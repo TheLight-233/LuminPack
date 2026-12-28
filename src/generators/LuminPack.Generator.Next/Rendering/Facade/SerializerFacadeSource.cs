@@ -483,7 +483,7 @@ namespace LuminPack
             {
                 if (count < MinimumTreeCount || (!replacing && count < MinimumSequenceCount))
                     return AdmitSampledTree(payload, count, both: !replacing || count >= 4);
-                if (replacing && global::System.IntPtr.Size == 8 && payload.Length >= 24)
+                if (replacing && global::System.Runtime.CompilerServices.Unsafe.SizeOf<global::System.IntPtr>() == 8 && payload.Length >= 24)
                     return AdmitTreeEdit(payload, count);
                 return AdmitSequence(Sample(payload), count, replacing ? int.MaxValue : MinimumSequenceCount);
             }

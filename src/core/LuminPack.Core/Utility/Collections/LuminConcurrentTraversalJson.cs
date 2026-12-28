@@ -119,7 +119,7 @@ public static partial class LuminPackCollectionAccess
     public static bool TryWriteConcurrentDictionaryJson<TOptions, T>(scoped ref LuminPackJsonWriter writer, ConcurrentDictionary<string, T> dictionary)
         where TOptions : struct, ILuminPackOptions
     {
-        if ((typeof(T) != typeof(int) && typeof(T) != typeof(string)) || dictionary is null || IntPtr.Size != 8 ||
+        if ((typeof(T) != typeof(int) && typeof(T) != typeof(string)) || dictionary is null || Unsafe.SizeOf<IntPtr>() != 8 ||
             !ConcurrentDictionaryStorage<string, T>.Available || !ConcurrentDictionaryTiming.Available)
             return false;
 

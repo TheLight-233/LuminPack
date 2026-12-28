@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -45,13 +44,13 @@ public static partial class LuminCompressor
                     int packed = size >= 32 ? Encode<T>(block, tmp.Slice(0, size)) : 0;
                     if (output.Length < 8)
                         return 0;
-                    int count = packed == 0 ? 0 : BinaryPrimitives.ReadInt32LittleEndian(tmp.Slice(packed - 4));
+                    int count = packed == 0 ? 0 : LuminPackReader.ReadInt32LittleEndian(tmp.Slice(packed - 4));
                     int data = packed == 0 ? size : packed - 4;
                     ReadOnlySpan<byte> stream = packed == 0 ? block : tmp.Slice(0, data);
                     var planes = tmp.Slice(size, size);
                     bool delta = Wins(stream, data);
-                    BinaryPrimitives.WriteUInt32LittleEndian(output, (uint)data | (delta ? 0x80000000u : 0));
-                    BinaryPrimitives.WriteUInt32LittleEndian(output[4..], (uint)count);
+                    LuminPackWriter.WriteUInt32LittleEndian(output, (uint)data | (delta ? 0x80000000u : 0));
+                    LuminPackWriter.WriteUInt32LittleEndian(output[4..], (uint)count);
                     output = output[8..];
                     if (delta)
                     {
@@ -114,7 +113,7 @@ public static partial class LuminCompressor
             if (output.Length < 4 + n)
                 return false;
             int size = Lengths.Pack(s, n, output[4..]);
-            BinaryPrimitives.WriteInt32LittleEndian(output, -size);
+            LuminPackWriter.WriteInt32LittleEndian(output, -size);
             if (size == 0)
             {
                 size = n;
@@ -136,7 +135,7 @@ public static partial class LuminCompressor
                 return false;
             var input = s.Slice(0, n);
             int size = Huffman.Pack(input, output[4..], minimumSaving);
-            BinaryPrimitives.WriteInt32LittleEndian(output, size);
+            LuminPackWriter.WriteInt32LittleEndian(output, size);
             if (size == 0)
             {
                 size = n;
@@ -165,10 +164,10 @@ public static partial class LuminCompressor
                     int size = Math.Min(BlockSize, n - offset);
                     if (input.Length < 8)
                         ThrowInvalidData();
-                    int flags = BinaryPrimitives.ReadInt32LittleEndian(input);
+                    int flags = LuminPackReader.ReadInt32LittleEndian(input);
                     bool delta = flags < 0;
                     int data = flags & int.MaxValue;
-                    int count = BinaryPrimitives.ReadInt32LittleEndian(input[4..]);
+                    int count = LuminPackReader.ReadInt32LittleEndian(input[4..]);
                     input = input[8..];
                     if (data > size || (uint)count > (uint)size)
                         ThrowInvalidData();
@@ -224,7 +223,7 @@ public static partial class LuminCompressor
             int n = output.Length;
             if (input.Length < 4)
                 ThrowInvalidData();
-            int size = BinaryPrimitives.ReadInt32LittleEndian(input);
+            int size = LuminPackReader.ReadInt32LittleEndian(input);
             input = input[4..];
             if (size == 0)
             {

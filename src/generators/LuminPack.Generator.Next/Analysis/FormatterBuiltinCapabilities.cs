@@ -111,7 +111,7 @@ internal static class FormatterBuiltinCapabilities
         }
     }
 
-    /// <summary>Checks for the signed bit count and an exact little-endian Int128 writer.</summary>
+    /// <summary>Checks for the signed bit count and Int128 byte reversal.</summary>
     /// <param name="compilation">The consuming framework references.</param>
     /// <param name="type">The signed integer being written.</param>
     /// <returns>Whether short values can use the fixed-width conversion.</returns>
@@ -119,11 +119,9 @@ internal static class FormatterBuiltinCapabilities
     {
         if (type is not INamedTypeSymbol integer ||
             compilation.GetTypeByMetadataName("System.Int128") is not { DeclaredAccessibility: Accessibility.Public } word ||
-            compilation.GetTypeByMetadataName("System.Buffers.Binary.BinaryPrimitives") is not { } binary ||
-            compilation.GetTypeByMetadataName("System.Span`1") is not { } span)
+            compilation.GetTypeByMetadataName("System.Buffers.Binary.BinaryPrimitives") is not { } binary)
             return false;
 
-        var bytes = span.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
         return integer.GetMembers("GetBitLength").OfType<IMethodSymbol>().Any(method =>
                    method is { DeclaredAccessibility: Accessibility.Public, IsStatic: false, Arity: 0, Parameters.Length: 0,
                        ReturnType.SpecialType: SpecialType.System_Int64 }) &&
@@ -131,11 +129,11 @@ internal static class FormatterBuiltinCapabilities
                    method is { MethodKind: MethodKind.Conversion, DeclaredAccessibility: Accessibility.Public, IsStatic: true,
                        Parameters.Length: 1 } && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type) &&
                    SymbolEqualityComparer.Default.Equals(method.ReturnType, word)) &&
-               binary.GetMembers("WriteInt128LittleEndian").OfType<IMethodSymbol>().Any(method =>
-                   method is { DeclaredAccessibility: Accessibility.Public, IsStatic: true, ReturnsVoid: true, Arity: 0,
-                       Parameters.Length: 2 } && method.Parameters[0].RefKind == RefKind.None &&
-                   method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bytes) &&
-                   SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, word));
+               binary.GetMembers("ReverseEndianness").OfType<IMethodSymbol>().Any(method =>
+                   method is { DeclaredAccessibility: Accessibility.Public, IsStatic: true, Arity: 0,
+                       Parameters.Length: 1 } && method.Parameters[0].RefKind == RefKind.None &&
+                   SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, word) &&
+                   SymbolEqualityComparer.Default.Equals(method.ReturnType, word));
     }
 
     /// <summary>Checks the public signed little-endian BigInteger writer used by generated binary entries.</summary>

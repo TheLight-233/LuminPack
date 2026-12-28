@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -209,14 +208,14 @@ public static partial class LuminCompressor
             ref byte src = ref MemoryMarshal.GetReference(input);
             ref byte target = ref MemoryMarshal.GetReference(output);
             target = (byte)columns;
-            BinaryPrimitives.WriteUInt16LittleEndian(output.Slice(1), (ushort)prefix);
+            LuminPackWriter.WriteUInt16LittleEndian(output.Slice(1), (ushort)prefix);
             int dst = 7;
             input.Slice(0, prefix).CopyTo(output.Slice(dst));
             dst += prefix;
             for (int i = 0; i < columns; i++)
             {
                 ref Field f = ref At(ref fields, i);
-                BinaryPrimitives.WriteUInt16LittleEndian(output.Slice(dst), (ushort)(f.Length | (f.Flag ? 32768 : 0)));
+                LuminPackWriter.WriteUInt16LittleEndian(output.Slice(dst), (ushort)(f.Length | (f.Flag ? 32768 : 0)));
                 input.Slice(f.Text, f.Length).CopyTo(output.Slice(dst + 2));
                 dst += 2 + f.Length;
             }
@@ -299,7 +298,7 @@ public static partial class LuminCompressor
                     if (!Utf8Formatter.TryFormat(i, bytes, out int chars))
                         LuminPackExceptionHelper.ThrowInvalidOperationException();
 
-                    At(ref first, i) = BinaryPrimitives.ReadUInt32LittleEndian(bytes) | ((ulong)chars << 32);
+                    At(ref first, i) = LuminPackReader.ReadUInt32LittleEndian(bytes) | ((ulong)chars << 32);
                 }
                 return table;
             }
@@ -322,8 +321,8 @@ public static partial class LuminCompressor
             ref byte src = ref MemoryMarshal.GetReference(input);
             ref byte target = ref MemoryMarshal.GetReference(output);
             int columns = src;
-            int prefix = BinaryPrimitives.ReadUInt16LittleEndian(input.Slice(1));
-            int rows = BinaryPrimitives.ReadInt32LittleEndian(input.Slice(3));
+            int prefix = LuminPackReader.ReadUInt16LittleEndian(input.Slice(1));
+            int rows = LuminPackReader.ReadInt32LittleEndian(input.Slice(3));
             if (columns < 1 || columns > MaxFields || prefix > size - 7 || rows < 4 || rows > n / columns)
                 ThrowInvalidData();
             if (!inspect)
@@ -337,7 +336,7 @@ public static partial class LuminCompressor
             {
                 if (end - p < 2)
                     ThrowInvalidData();
-                int code = BinaryPrimitives.ReadUInt16LittleEndian(input.Slice(p));
+                int code = LuminPackReader.ReadUInt16LittleEndian(input.Slice(p));
                 p += 2;
                 int length = code & 32767;
                 if (length > end - p)

@@ -188,7 +188,7 @@ public static partial class LuminPackCollectionAccess
     {
         count = 0;
         if (!LuminPackMarshal.ConstantStringProfile<TOptions>() || !writer.UsesUtf16LengthRecords<TOptions>() ||
-            writer.Owner is null || IntPtr.Size != 8 || Unsafe.SizeOf<TValue>() > sizeof(long) ||
+            writer.Owner is null || Unsafe.SizeOf<IntPtr>() != 8 || Unsafe.SizeOf<TValue>() > sizeof(long) ||
             !ConcurrentDictionaryStorage<string, TValue>.Available || !ConcurrentDictionaryTiming.Available)
             return false;
 
@@ -283,7 +283,7 @@ public static partial class LuminPackCollectionAccess
     public static int WriteImmutableStringStack(ref LuminPackWriter writer, ImmutableStack<string> stack)
     {
         int count = 0;
-        if (!ImmutableStackStorage<string>.Available || IntPtr.Size != 8 ||
+        if (!ImmutableStackStorage<string>.Available || Unsafe.SizeOf<IntPtr>() != 8 ||
             !System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated)
         {
             foreach (var item in stack)

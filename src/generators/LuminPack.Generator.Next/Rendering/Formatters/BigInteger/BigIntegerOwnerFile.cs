@@ -24,11 +24,12 @@ internal static class BigIntegerOwnerFile
     internal static void WritePayload(CodeWriter w, string payload)
     {
         w.Line("var payload = " + payload + ";");
-        w.Line("if (global::System.IntPtr.Size == 8 && byteCount <= 16)");
+        w.Line("if (global::System.Runtime.CompilerServices.Unsafe.SizeOf<global::System.IntPtr>() == 8 && byteCount <= 16)");
         w.Open();
         w.Line("global::System.Int128 storage = default;");
         w.Line("var digits = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref storage, 1));");
-        w.Line("global::System.Buffers.Binary.BinaryPrimitives.WriteInt128LittleEndian(digits, (global::System.Int128)value);");
+        w.Line("var word = (global::System.Int128)value;");
+        w.Line("global::LuminPack.Core.LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(digits), global::System.BitConverter.IsLittleEndian ? word : global::System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(word));");
         w.Line("global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(payload), ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(digits), (uint)byteCount);");
         w.Close();
         w.Line("else value.TryWriteBytes(payload, out _);");

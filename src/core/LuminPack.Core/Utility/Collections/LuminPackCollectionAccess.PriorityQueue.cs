@@ -132,7 +132,7 @@ public static partial class LuminPackCollectionAccess
     public static bool TryWritePriorityStrings<TPriority>(scoped ref LuminPackWriter writer,
         PriorityQueue<string, TPriority> queue) where TPriority : unmanaged
     {
-        if (IntPtr.Size != 8 || !Vector128.IsHardwareAccelerated || Unsafe.SizeOf<TPriority>() > sizeof(long) ||
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !Vector128.IsHardwareAccelerated || Unsafe.SizeOf<TPriority>() > sizeof(long) ||
             queue.GetType() != typeof(PriorityQueue<string, TPriority>) ||
             !TryGetPriorityQueueTraversal(queue, out var nodes, out int version))
             return false;
@@ -237,7 +237,7 @@ public static partial class LuminPackCollectionAccess
         PriorityQueue<string, TPriority> queue, int count) where TPriority : unmanaged
     {
         int previous = queue.Count;
-        if (IntPtr.Size != 8 || count < 8 || previous != 0 && previous != count ||
+        if (Unsafe.SizeOf<IntPtr>() != 8 || count < 8 || previous != 0 && previous != count ||
             queue.GetType() != typeof(PriorityQueue<string, TPriority>) ||
             (typeof(TPriority) != typeof(int) && typeof(TPriority) != typeof(long) &&
              typeof(TPriority) != typeof(uint) && typeof(TPriority) != typeof(ulong) &&

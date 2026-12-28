@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -34,7 +33,7 @@ public static partial class LuminCompressor
         /// <returns>True for the four-byte LUM3 signature.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool IsFrame(ReadOnlySpan<byte> frame) =>
-            frame.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(frame) == Signature;
+            frame.Length >= 4 && LuminPackReader.ReadUInt32LittleEndian(frame) == Signature;
 
         /// <summary>Validates framing before output allocation. The caller already checked the signature.</summary>
         /// <param name="frame">The complete compressed frame.</param>
@@ -44,7 +43,7 @@ public static partial class LuminCompressor
         {
             if (frame.Length < Header)
                 ThrowInvalidData();
-            int n = BinaryPrimitives.ReadInt32LittleEndian(frame.Slice(4));
+            int n = LuminPackReader.ReadInt32LittleEndian(frame.Slice(4));
             int size = frame.Length - Header;
             mode = (Mode)At(ref MemoryMarshal.GetReference(frame), 8);
             if ((uint)n > int.MaxValue - Header || (mode == Mode.Raw ? n != size :
@@ -77,8 +76,8 @@ public static partial class LuminCompressor
         internal static int Compress(ReadOnlySpan<byte> source, Span<byte> destination, LuminCompression profile)
         {
             int n = source.Length;
-            BinaryPrimitives.WriteUInt32LittleEndian(destination, Signature);
-            BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(4), n);
+            LuminPackWriter.WriteUInt32LittleEndian(destination, Signature);
+            LuminPackWriter.WriteInt32LittleEndian(destination.Slice(4), n);
             Span<byte> body = destination.Slice(Header, n);
             ref byte modeByte = ref At(ref MemoryMarshal.GetReference(destination), 8);
             if (n >= 64)
@@ -183,8 +182,7 @@ public static partial class LuminCompressor
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static uint U32(ref byte b, int i)
         {
-            uint v = ReadU32(ref At(ref b, i));
-            return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+            return LuminPackEndian.LittleEndian(LuminPackReader.Read<uint>(ref At(ref b, i)));
         }
 
         /// <summary>Reads a little-endian word with a portable 32-bit fallback.</summary>
@@ -194,8 +192,7 @@ public static partial class LuminCompressor
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ulong U64(ref byte b, int i)
         {
-            ulong v = ReadU64(ref At(ref b, i));
-            return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+            return LuminPackEndian.LittleEndian(LuminPackReader.Read<ulong>(ref At(ref b, i)));
         }
 
         /// <summary>Writes a little-endian word to a validated four-byte range.</summary>
@@ -204,7 +201,7 @@ public static partial class LuminCompressor
         /// <param name="value">The value to encode or inspect.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void W32(ref byte b, int i, uint value) =>
-            Unsafe.WriteUnaligned(ref At(ref b, i), BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+            LuminPackWriter.Write(ref At(ref b, i), LuminPackEndian.LittleEndian(value));
 
         /// <summary>Copies sixteen accessible bytes with a portable fallback.</summary>
         /// <param name="target">The destination range.</param>

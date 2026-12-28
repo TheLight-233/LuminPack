@@ -132,7 +132,7 @@ internal static class HashSetOwnerFile
         {
             // No user code runs in the dense prefix. Commit it before a growth or profile fallback,
             // then resume with the live version check even when the last record filled the window.
-            w.Line("if (global::System.IntPtr.Size == 8 && " + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") +
+            w.Line("if (global::System.Runtime.CompilerServices.Unsafe.SizeOf<global::System.IntPtr>() == 8 && " + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") +
                 " && view._version == version && view._count == expected && view._freeCount == 0)");
             w.Open();
             w.Line("ref byte cursor = ref operationState.Cursor;");

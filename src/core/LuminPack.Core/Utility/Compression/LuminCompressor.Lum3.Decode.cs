@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -217,7 +216,7 @@ public static partial class LuminCompressor
                 if (command < 4)
                     ThrowInvalidData();
                 command -= 4;
-                bytes = BinaryPrimitives.ReadInt32LittleEndian(input.Slice(command));
+                bytes = LuminPackReader.ReadInt32LittleEndian(input.Slice(command));
             }
             if (bytes <= 0 || bytes > command - 5 || bytes % stride != 0)
                 ThrowInvalidData();

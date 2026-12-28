@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -143,8 +142,8 @@ public static partial class LuminCompressor
             {
                 if (size < 4)
                     ThrowInvalidData();
-                int stride = BinaryPrimitives.ReadUInt16LittleEndian(input);
-                int prefix = BinaryPrimitives.ReadUInt16LittleEndian(input.Slice(2));
+                int stride = LuminPackReader.ReadUInt16LittleEndian(input);
+                int prefix = LuminPackReader.ReadUInt16LittleEndian(input.Slice(2));
                 if (stride < 9 || stride > 512 || prefix < 8 || prefix >= stride || n % stride != 0 ||
                     size != 4 + prefix + (long)(n / stride) * (stride - prefix))
                     ThrowInvalidData();

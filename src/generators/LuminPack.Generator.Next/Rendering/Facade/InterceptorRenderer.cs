@@ -1360,7 +1360,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                             {
                                 ref byte start = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(buffer);
                                 var item = LuminPackReader.Read<%ELEMENT%>(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start, 1));
-                                if (global::System.IntPtr.Size == 8)
+                                if (global::System.Runtime.CompilerServices.Unsafe.SizeOf<global::System.IntPtr>() == 8)
                                 {
                                     global::System.Runtime.CompilerServices.Unsafe.AsRef(in global::System.Nullable.GetValueRefOrDefaultRef(in value)) = item;
                                     global::System.Runtime.CompilerServices.Unsafe.As<%TYPE%, bool>(ref value) = true;

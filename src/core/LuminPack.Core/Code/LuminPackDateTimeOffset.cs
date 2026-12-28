@@ -92,7 +92,7 @@ public static class LuminPackDateTimeOffset
     private readonly struct TimestampStorage
     {
         /// <summary>Indicates whether the runtime uses this complete field representation.</summary>
-        internal static readonly bool Verified = IntPtr.Size == 8 &&
+        internal static readonly bool Verified = Unsafe.SizeOf<IntPtr>() == 8 &&
             Unsafe.SizeOf<DateTimeOffset>() == Unsafe.SizeOf<TimestampStorage>() &&
             Matches(345) && Matches(-840) && Matches(0);
 
