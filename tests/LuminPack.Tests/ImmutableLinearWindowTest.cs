@@ -20,7 +20,7 @@ public sealed partial class ImmutableLinearWindowTest
     {
         string[] inputs = ["abcdefgh", "0123456789ab", null!, "x", "a\u0100bcdefg", new string('é', 16),
             "123456789", "", new string('w', 57), "abcdefgh", "87654321"];
-        var stack = ImmutableStack.CreateRange(inputs.Reverse());
+        var stack = ImmutableStack.CreateRange(Enumerable.Reverse(inputs));
         byte[] expected = inputs.SelectMany(item => LuminPackSerializer.Serialize(item)).ToArray();
         var output = new byte[expected.Length + 2];
         Assert.Equal(inputs.Length, Write(expected.Length));
@@ -47,7 +47,7 @@ public sealed partial class ImmutableLinearWindowTest
     public void StringStacksPreserveProfilesAndEnumerationOrder()
     {
         string[] items = ["abcdefgh", new string('é', 16), "0123456789", "ab\u0100defgh", "", null!, "end"];
-        var stack = ImmutableStack.CreateRange(items.Reverse());
+        var stack = ImmutableStack.CreateRange(Enumerable.Reverse(items));
         IImmutableStack<string> view = stack;
         byte[] expected = LuminPackSerializer.Serialize(items);
         Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in stack));
@@ -85,7 +85,7 @@ public sealed partial class ImmutableLinearWindowTest
             BitConverter.GetBytes(count).CopyTo(expected, 0);
             MemoryMarshal.AsBytes(items.AsSpan()).CopyTo(expected.AsSpan(sizeof(int)));
 
-            var stack = ImmutableStack.CreateRange(items.Reverse());
+            var stack = ImmutableStack.CreateRange(Enumerable.Reverse(items));
             IImmutableStack<int> stackView = stack;
             Assert.Equal(expected, LuminPackSerializer.Serialize(stack));
             Assert.Equal(expected, LuminPackSerializer.Serialize(stackView));

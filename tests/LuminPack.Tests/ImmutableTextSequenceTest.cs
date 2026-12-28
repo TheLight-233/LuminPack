@@ -37,7 +37,7 @@ public sealed class ImmutableTextSequenceTest
     public void JsonStackAndQueueSegmentsKeepTheirOwnOrder()
     {
         string[] values = ["front", null!, "", "a\nb", "\u4e2d", "tail", new string('x', 65)];
-        var stack = ImmutableStack.CreateRange(values.Reverse());
+        var stack = ImmutableStack.CreateRange(Enumerable.Reverse(values));
         var queue = ImmutableQueue.CreateRange(values.Take(2));
         foreach (string item in values.Skip(2))
             queue = queue.Enqueue(item);
@@ -259,7 +259,7 @@ public sealed class ImmutableTextSequenceTest
             {
                 string?[] source = Enumerable.Range(0, length).Select(i => i % 11 == 5 ? null : $"s-{i}").ToArray();
                 var list = ImmutableList.CreateRange(source);
-                var stack = ImmutableStack.CreateRange(source.Reverse());
+                var stack = ImmutableStack.CreateRange(Enumerable.Reverse(source));
                 var queue = ImmutableQueue.CreateRange(source);
 
                 string?[] first = source.ToArray();
@@ -305,7 +305,7 @@ public sealed class ImmutableTextSequenceTest
     {
         var source = Values();
         var list = ImmutableList.CreateRange(source);
-        var stack = ImmutableStack.CreateRange(source.Reverse());
+        var stack = ImmutableStack.CreateRange(Enumerable.Reverse(source));
         var queue = ImmutableQueue.CreateRange(source);
         foreach (var prefix in new[] { source, [.. source.Take(24)], ["x", "y", .. source.Skip(2)] })
         {

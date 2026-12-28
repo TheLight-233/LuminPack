@@ -32,7 +32,7 @@ public sealed class JsonStringMatchTest
             bool supported = BitConverter.IsLittleEndian && (encoding == Encoding.UTF8 ?
                 PackedSimd.IsSupported || Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) :
                 Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated);
-            var chain = ImmutableStack.CreateRange(values.Reverse());
+            var chain = ImmutableStack.CreateRange(Enumerable.Reverse(values));
             int unit = encoding.GetByteCount("[");
             string json = "[";
             int[] ends = new int[values.Length];

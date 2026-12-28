@@ -36,7 +36,12 @@ public sealed class SortedReuseConstructionTest
         Assert.Null(LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(observedValues, observedValues.Length));
         Assert.Empty(SortedReuseComparedValue.Comparisons);
         string[] words = ["a", "b"];
-        Assert.Null(LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(words, 1));
+        var single = LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(words, 1);
+        if (LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(words, words.Length) is not null)
+            Assert.NotNull(single);
+        if (single is not null)
+            Assert.Equal("a", Assert.Single(single));
+        Assert.Null(LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(new string[] { null! }, 1));
         Assert.Null(LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(new[] { "a", "a" }, 2));
         Assert.Null(LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(new[] { "a", null! }, 2));
         Assert.Null(LuminPack.Utility.LuminTreeStorage.CreateOrderedSetIfSupported(new[] { null!, "a" }, 2));

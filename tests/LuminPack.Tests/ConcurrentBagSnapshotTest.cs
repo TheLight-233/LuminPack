@@ -51,7 +51,7 @@ public sealed class ConcurrentBagSnapshotTest
             Assert.NotNull(bag);
             Assert.Equal(span.Length - 1, reader.Position);
             Array.Clear(bytes);
-            Assert.Equal(expected.Reverse(), bag.ToArray());
+            Assert.Equal(Enumerable.Reverse(expected), bag.ToArray());
             bag.Add(107);
             Assert.True(bag.TryTake(out int item));
             Assert.Equal(107, item);
@@ -193,7 +193,7 @@ public sealed class ConcurrentBagSnapshotTest
                 for (int i = 1; i < count; i++)
                     bag.Add(items[i]);
             Assert.Equal(count, bag.Count);
-            Assert.Equal(items.Reverse(), bag.ToArray());
+            Assert.Equal(Enumerable.Reverse(items), bag.ToArray());
             bag.Add("last");
             Assert.True(bag.TryTake(out string? last));
             Assert.Equal("last", last);
@@ -268,7 +268,7 @@ public sealed class ConcurrentBagSnapshotTest
     private static void CheckStringSnapshot(ConcurrentBag<string?> bag)
     {
         string?[] snapshot = bag.ToArray();
-        byte[] expected = global::LuminPack.LuminPackSerializer.Serialize(snapshot.Reverse().ToArray());
+        byte[] expected = global::LuminPack.LuminPackSerializer.Serialize(Enumerable.Reverse(snapshot).ToArray());
         byte[]? direct = LuminPackCollectionAccess.TryAllocateStringBagRecord(bag);
 #if NET10_0_OR_GREATER
         if (ExpectsSingleQueue)

@@ -34,7 +34,7 @@ public sealed class ConcurrentStackJsonTextTest
                 if (change > length && length != 0)
                     incoming.RemoveAt(length - 1);
 
-                var stack = new ConcurrentStack<string>(old.Reverse());
+                var stack = new ConcurrentStack<string>(Enumerable.Reverse(old));
                 var destination = stack;
                 using var prior = stack.GetEnumerator();
                 string text = LuminPackSerializer.SerializeJson(incoming.ToArray());
@@ -77,11 +77,11 @@ public sealed class ConcurrentStackJsonTextTest
             string bad = json.Substring(0, json.Length - 1) + (count == 0 ? "" : ",") + "\"broken\\u0Z11\"]";
             foreach (bool reuse in new[] { false, true })
             {
-                var stack = new ConcurrentStack<string>(reuse ? items.Reverse() : Array.Empty<string>());
+                var stack = new ConcurrentStack<string>(reuse ? Enumerable.Reverse(items) : Array.Empty<string>());
                 var destination = stack;
                 Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson(bad, ref stack));
                 Assert.Same(destination, stack);
-                Assert.Equal(items.Reverse(), stack!);
+                Assert.Equal(Enumerable.Reverse(items), stack!);
                 stack!.Push("again");
                 Assert.True(stack.TryPop(out var top));
                 Assert.Equal("again", top);
@@ -95,7 +95,7 @@ public sealed class ConcurrentStackJsonTextTest
     public void ACompetingPushAfterTheSecondClearSurvivesPublication()
     {
         string[] items = ["a", null!, "last"];
-        var stack = new ConcurrentStack<string>(items.Reverse());
+        var stack = new ConcurrentStack<string>(Enumerable.Reverse(items));
         using var retained = stack.GetEnumerator();
         using var snapshot = LuminPackCollectionAccess.EnumerateConcurrentStack(stack);
         if (snapshot.CapturedHead is null)

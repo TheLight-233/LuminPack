@@ -402,7 +402,7 @@ public sealed class ReferenceTrackedCollectionTest
         rows[3] = null!;
         rows[4] = rows[2];
         rows[5] = rows[0];
-        var list = rows.Reverse().ToList();
+        var list = Enumerable.Reverse(rows).ToList();
         list[0] = new FixedEntry { Stamp = long.MaxValue };
         // Two member markers, at most five id bytes, and ten bytes of direct fields.
         int room = sizeof(int) + 17 * rows.Length + slack;

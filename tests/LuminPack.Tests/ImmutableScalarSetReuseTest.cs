@@ -156,7 +156,7 @@ public sealed class ImmutableScalarSetReuseTest
         {
             int[] items = Enumerable.Range(-13, count).Select(i => 3 * i).ToArray();
             var original = ImmutableSortedSet<int>.Empty;
-            foreach (int item in items.Reverse())
+            foreach (int item in Enumerable.Reverse(items))
                 original = original.Add(item);
             var current = original;
             byte[] wire = LuminPackSerializer.Serialize(items);
