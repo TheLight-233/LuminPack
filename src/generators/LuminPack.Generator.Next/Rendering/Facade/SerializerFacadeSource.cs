@@ -129,7 +129,7 @@ namespace LuminPack
 
             // Only selects a candidate or suppresses indexing. Never proves a payload match.
             internal static int Hint(global::System.ReadOnlySpan<byte> data) =>
-                global::LuminPack.Internal.XxHash3.Hash64(ref MemoryMarshal.GetReference(data), (uint)data.Length).GetHashCode();
+                global::LuminPack.Internal.XxHash3.Hash64(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(data), (uint)data.Length).GetHashCode();
 
             internal static T? Find<T>(T? current, int count, out global::System.ReadOnlySpan<ushort> order,
                 global::System.ReadOnlySpan<byte> input = default) where T : class
