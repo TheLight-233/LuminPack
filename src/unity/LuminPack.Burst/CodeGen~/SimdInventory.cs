@@ -39,6 +39,8 @@ internal static class SimdInventory
         ["Core/LuminPackReader.Strings.cs::MatchSmallLatin1Pair"] = "Reader framing, token validation and reusable string candidates.",
         ["Core/LuminPackReader.Values.cs::ReadNativeNullablePayload"] = "Typed storage, field layout and checked cursor movement.",
         ["Core/LuminPackReader.Values.cs::ReadComplete"] = "Typed storage, field layout and checked cursor movement.",
+        ["Core/LuminPackWriter.Strings.cs::WriteUtf16WithToken"] = "Managed ARM64 copy selection after validating and reserving a UTF-16 token.",
+        ["Core/LuminPackWriter.Strings.cs::WriteReservedUtf16TokenString"] = "Managed ARM64 copy selection for a pre-reserved UTF-16 token.",
         ["Core/LuminPackWriter.Strings.cs::WriteUtf16LengthString"] = "Writer ownership, reservation and string framing. The record and run kernels are projected.",
         ["Core/LuminPackWriter.Strings.cs::WriteSlots"] = "Writer ownership, reservation and string framing. The record and run kernels are projected.",
         ["Core/LuminPackWriter.Strings.cs::WriteReservedUtf16Record"] = "Writer ownership, reservation and string framing. The record and run kernels are projected.",

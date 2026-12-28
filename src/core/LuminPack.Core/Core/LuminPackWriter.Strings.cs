@@ -233,7 +233,13 @@ namespace LuminPack.Core
             ValidateTokenText(value.AsSpan());
             int bytesWritten = checked(value.Length * sizeof(char));
             EnsureCapacity(index, checked(bytesWritten + 2));
-            LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buffer), (nint)(uint)(index)), ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())), (uint)bytesWritten);
+            ref byte destination = ref Unsafe.Add(ref MemoryMarshal.GetReference(_buffer), (nint)(uint)index);
+#if NET10_0_OR_GREATER
+            if (AdvSimd.Arm64.IsSupported)
+                LuminPackMarshal.CopyBlockUnaligned(ref destination, value, (uint)bytesWritten);
+            else
+#endif
+                LuminPackMarshal.CopyBlockUnaligned(ref destination, ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())), (uint)bytesWritten);
             var tokenIndex = index + bytesWritten;
             WriteStringRecordTokenHeader<char>(tokenIndex);
             return bytesWritten;
@@ -2441,7 +2447,12 @@ namespace LuminPack.Core
             {
                 ValidateTokenText(value.AsSpan());
                 bytes = checked(value.Length * sizeof(char));
-                StringSerializer.SerializeUtf16(ref current, ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())), (uint)bytes);
+#if NET10_0_OR_GREATER
+                if (AdvSimd.Arm64.IsSupported && bytes >= 16)
+                    LuminPackMarshal.CopyBlockUnaligned(ref current, value, (uint)bytes);
+                else
+#endif
+                    StringSerializer.SerializeUtf16(ref current, ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())), (uint)bytes);
             }
             Unsafe.Add(ref current, (nint)(uint)bytes) = 0;
             Unsafe.Add(ref current, (nint)(uint)(bytes + 1)) = 0;

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using LuminPack.Code;
 using LuminPack.Core;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -12,6 +13,34 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public unsafe class MarshalCopyBlockTest
 {
+    /// <summary>Checks every short token length, the terminating zero and both sides of the exact output window.</summary>
+    /// <param name="reserved">Whether the caller has already reserved the complete record.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Utf16TokenCopiesRespectTheReservedRange(bool reserved)
+    {
+        var storage = new byte[192];
+        var expected = new byte[storage.Length];
+        for (int length = 0; length <= 65; length++)
+        {
+            string value = new string(Enumerable.Range(0, length).Select(i => (char)(0x301 + i * 259)).ToArray());
+            int width = (length + 1) * sizeof(char);
+            for (int offset = 1; offset <= 32; offset++)
+            {
+                storage.AsSpan().Fill(0xD7);
+                expected.AsSpan().Fill(0xD7);
+                MemoryMarshal.AsBytes(value.AsSpan()).CopyTo(expected.AsSpan(offset));
+                expected.AsSpan(offset + width - sizeof(char), sizeof(char)).Clear();
+                Span<byte> window = storage.AsSpan(offset, width);
+                var writer = new LuminPackWriter(ref window);
+                writer.Write<LuminPackUtf16TokenOptions>(value, capacityReserved: reserved);
+                Assert.Equal(width, writer.Position);
+                Assert.True(storage.AsSpan().SequenceEqual(expected));
+            }
+        }
+    }
+
     /// <summary>Checks unaligned collection writes at every tail and both sides of the bounded vector loop.</summary>
     [Fact]
     public void ReservedCollectionsUseExactlyTheDeclaredWidth()
