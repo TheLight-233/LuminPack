@@ -9,7 +9,21 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreCopy
     {
-        // Core source SHA256: Utility/Memory/Simd/LuminPackMarshal.Copy.cs 7576AC6C0A562F1820290C9A72BB72C39077D787261ACFA37CE7B647B0197EC5
+        // Core source SHA256: Utility/Memory/Simd/LuminPackMarshal.Copy.cs A52CA72A4F28B879772958C7035B0F7622B9DCBD8F0D06906FA876D0B38B9D64
+        /// <summary>Copies 8 to 16 bytes on a 64-bit target. Both words are read before either store.</summary>
+        /// <param name="destination">The start of the writable range.</param>
+        /// <param name="source">The start of the readable range, possibly overlapping the destination.</param>
+        /// <param name="count">The exact number of bytes in each range.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyWordPair(ref byte destination, ref byte source, uint count)
+        {
+            nuint last = count - sizeof(ulong);
+            ulong head = Unsafe.ReadUnaligned<ulong>(ref source);
+            ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, last));
+            Unsafe.WriteUnaligned(ref destination, head);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, last), tail);
+        }
+
         /// <summary>Copies at most sixteen bytes with scalar head and tail accesses inside the ranges.</summary>
         /// <param name="destination">The valid writable range on a 64-bit target.</param>
         /// <param name="source">The valid readable non-overlapping range.</param>
@@ -19,10 +33,7 @@ namespace LuminPack.Burst
         {
             if (count >= 8)
             {
-                ulong head = Unsafe.ReadUnaligned<ulong>(ref source);
-                ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nuint)(count - 8)));
-                Unsafe.WriteUnaligned(ref destination, head);
-                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nuint)(count - 8)), tail);
+                CopyWordPair(ref destination, ref source, count);
             }
             else if (count >= 4)
             {

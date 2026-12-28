@@ -23,6 +23,13 @@ namespace LuminPack.Burst
 
         internal static bool IsSupported => Arm.Neon.IsNeonSupported;
 
+        /// <summary>Truncates each word to its low byte.</summary>
+        /// <param name="value">Eight unsigned words.</param>
+        /// <returns>The low byte of every lane in order.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector64<byte> ExtractNarrowingLower(Vector128<ushort> value) =>
+            Vector128.Narrow(value, default).GetLower();
+
         /// <summary>Zero-extends the low eight bytes to eight unsigned words.</summary>
         /// <param name="value">Eight bytes.</param>
         /// <returns>Eight widened words.</returns>
@@ -136,6 +143,23 @@ namespace LuminPack.Burst
         /// <summary>Exposes the exact 64-bit Neon execution requirement.</summary>
         internal static unsafe class Arm64
         {
+            /// <summary>Reduces eight unsigned words to their maximum.</summary>
+            /// <param name="value">The input words.</param>
+            /// <returns>The maximum in the first lane.</returns>
+            internal static Vector64<ushort> MaxAcross(Vector128<ushort> value)
+            {
+                if (IsSupported)
+                    return new Vector64<ushort> { Value = Arm.Neon.vmaxvq_u16(value.Value) };
+                ushort maximum = 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    ushort lane = value.GetElement(i);
+                    if (lane > maximum)
+                        maximum = lane;
+                }
+                return new Vector64<ushort> { Value = maximum };
+            }
+
             internal static bool IsSupported => KernelMemory.Is64Bit && Arm.Neon.IsNeonSupported;
 
             /// <summary>Reads three interleaved vectors with exactly three bounded loads.</summary>

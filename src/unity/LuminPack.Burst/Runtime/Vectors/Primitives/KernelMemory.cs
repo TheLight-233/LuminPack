@@ -125,6 +125,13 @@ namespace LuminPack.Burst
                 return (nint)(b - a);
         }
 
+        /// <summary>Samples alignment without retaining a native address across operations.</summary>
+        /// <typeparam name="T">The element type.</typeparam>
+        /// <param name="reference">The first element in the validated window.</param>
+        /// <returns>The current byte address.</returns>
+        internal static nint AddressOf<T>(ref T reference) where T : unmanaged =>
+            ByteOffset(ref NullRef<byte>(), ref As<T, byte>(ref reference));
+
         /// <summary>Rejects overlapping or invalid nonempty ranges without forming either end address.</summary>
         /// <param name="left">First range.</param><param name="leftBytes">First range size.</param>
         /// <param name="right">Second range.</param><param name="rightBytes">Second range size.</param>

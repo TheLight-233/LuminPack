@@ -4,6 +4,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LuminPackJsonWriter = LuminPack.Core.LuminPackJsonWriter;
 using Unsafe = LuminPack.Burst.KernelMemory;
 using BitOperations = LuminPack.Burst.KernelBits;
 
@@ -11,7 +12,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreJsonString
     {
-        // Core source SHA256: Core/Json/LuminPackJsonStringScan.cs ACA7F772E683ADB347AA0ADDCEF7867CC4E0FD334B3C234C4B3B6FD960384BA0
+        // Core source SHA256: Core/Json/LuminPackJsonStringScan.cs 01A5D6652C9D3A39859E02DDCD290470F40E09BB82946EC3ECB4F0F514C5F858
         /// <summary>Detects quotes, backslashes and controls in one native word of JSON string content.</summary>
         /// <typeparam name="T">Byte or unsigned UTF-16 code unit.</typeparam>
         /// <param name="word">A complete native word of input.</param>
@@ -123,7 +124,46 @@ namespace LuminPack.Burst
             return i;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonStringScan.cs ACA7F772E683ADB347AA0ADDCEF7867CC4E0FD334B3C234C4B3B6FD960384BA0
+        /// <summary>Labels the exact lanes that require JSON escaping.</summary>
+        /// <param name="block">Eight in-range code units.</param>
+        /// <returns>All bits set in each exceptional lane.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<ushort> Utf16SpecialLanes(Vector128<ushort> block) => Vector128.LessThan(block, Vector128.Create((ushort)32)) | Vector128.Equals(block, Vector128.Create((ushort)LuminPackJsonWriter.Quote)) | Vector128.Equals(block, Vector128.Create((ushort)LuminPackJsonWriter.Backslash));
+        /// <summary>Locates a UTF-16 delimiter, escape or control in a bounded accelerated window.</summary>
+        /// <param name="start">The first code unit in the window.</param>
+        /// <param name="length">The number of complete code units available.</param>
+        /// <returns>The first special offset, or minus one when all code units are literal.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int Utf16Stop(ref char start, int length)
+        {
+            int index = 0;
+            ref ushort from = ref Unsafe.As<char, ushort>(ref start);
+            for (; index <= length - 8; index += 8)
+            {
+                var data = Vector128.LoadUnsafe(ref from, (nuint)(uint)index);
+                var mask = Utf16SpecialLanes(data);
+                if (AdvSimd.Arm64.IsSupported)
+                {
+                    // Each comparison produces all zeroes or all ones. Keep one byte per lane.
+                    ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(mask, 8).AsUInt64().ToScalar();
+                    if (flags != 0)
+                        return index + (BitOperations.TrailingZeroCount(flags) >> 3);
+                }
+                else if (mask != Vector128<ushort>.Zero)
+                    return index + BitOperations.TrailingZeroCount(mask.ExtractMostSignificantBits());
+            }
+
+            for (; index < length; index++)
+            {
+                char c = Unsafe.Add(ref start, index);
+                if (c < ' ' || c is '"' or '\\')
+                    return index;
+            }
+
+            return -1;
+        }
+
+        // Core source SHA256: Core/Json/LuminPackJsonStringScan.cs 01A5D6652C9D3A39859E02DDCD290470F40E09BB82946EC3ECB4F0F514C5F858
         /// <summary>Finds the first JSON string sentinel in a UTF-8 window.</summary>
         /// <param name="input">The read-only input window.</param>
         /// <returns>The first special unit, or minus one if all units are literal.</returns>
@@ -142,6 +182,8 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static unsafe int IndexOfSpecial(ReadOnlySpan<char> input)
         {
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+                return Utf16Stop(ref MemoryMarshal.GetReference(input), input.Length);
             if (Vector128.IsHardwareAccelerated && input.Length < 8)
                 return PortableSearch.IndexOfSpecial(input);
             // A reader window often contains many tokens. Test the nearby units

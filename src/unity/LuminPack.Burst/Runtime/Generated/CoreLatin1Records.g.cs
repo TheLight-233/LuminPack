@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
 
-    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 1E37B8BC0A5934340A5371B39E6C9A8FE5AD051CEE894F4B642FDB82A4E7DD37
+    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 9599A720AAF94B88EF5B2CF9C61DF0A31C86F1B17769EF260D94FD6E6B1FAE3E
     internal static unsafe class CoreLatin1Records
     {
         /// <summary>Encodes the compact record header of a Latin-1 payload.</summary>
@@ -378,7 +378,19 @@ namespace LuminPack.Burst
             var h = Vector128.LoadUnsafe(ref chars, back + 24);
             var both = ((a | b) | (c | d)) | ((e | f) | (g | h));
             if ((both & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
-                return CopyMediumUtf16Payload(ref destination, ref source, length);
+            {
+                ref ushort target = ref Unsafe.As<byte, ushort>(ref destination);
+                a.StoreUnsafe(ref target);
+                b.StoreUnsafe(ref target, 8);
+                c.StoreUnsafe(ref target, 16);
+                d.StoreUnsafe(ref target, 24);
+                e.StoreUnsafe(ref target, back);
+                f.StoreUnsafe(ref target, back + 8);
+                g.StoreUnsafe(ref target, back + 16);
+                h.StoreUnsafe(ref target, back + 24);
+                return length * sizeof(char);
+            }
+
             CoreStringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
             CoreStringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, 16);
             CoreStringSerializer.NarrowValidatedLatin1(e, f).StoreUnsafe(ref destination, back);
@@ -522,7 +534,26 @@ namespace LuminPack.Burst
                 return true;
             }
 
-            // The original 128-bit fallback retains complete bounded loads and the same scalar callers.
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && length >= 128)
+            {
+                if (source > byte.MaxValue || !TryNarrowLatin1Block64(ref source, ref destination, 0))
+                    return false;
+                // Overlap by at most 15 characters to align the next stores. The offset remains valid
+                // after relocation because every load and store still uses a managed reference.
+                i = 64 - ((nuint)LuminPackMarshal.AddressOf(ref destination) & 15);
+                nuint lastBlock = length - 64;
+                while (i <= lastBlock)
+                {
+                    if (!TryNarrowLatin1Block64(ref source, ref destination, i))
+                        return false;
+                    i += 64;
+                }
+
+                if (i == length)
+                    return true;
+            }
+
+            // Use whole vectors within the original input, including the overlapping final block.
             {
                 var high = Vector128.Create((ushort)0xFF00);
                 nuint last = length - 16;
@@ -546,6 +577,38 @@ namespace LuminPack.Burst
 
                 return true;
             }
+        }
+
+        /// <summary>Checks the high bytes of 64 complete code units together before narrowing the block.</summary>
+        /// <param name="source">The first character in the input.</param>
+        /// <param name="destination">The start of the compact payload.</param>
+        /// <param name="offset">The start of a complete 64-character block and its 64 writable bytes.</param>
+        /// <returns>Whether every code unit in the block fits in a byte.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool TryNarrowLatin1Block64(ref ushort source, ref byte destination, nuint offset)
+        {
+            ref ushort chars = ref Unsafe.Add(ref source, offset);
+            ref byte bytes = ref Unsafe.Add(ref destination, offset);
+            var a = Vector128.LoadUnsafe(ref chars);
+            var b = Vector128.LoadUnsafe(ref chars, 8);
+            var c = Vector128.LoadUnsafe(ref chars, 16);
+            var d = Vector128.LoadUnsafe(ref chars, 24);
+            var e = Vector128.LoadUnsafe(ref chars, 32);
+            var f = Vector128.LoadUnsafe(ref chars, 40);
+            var g = Vector128.LoadUnsafe(ref chars, 48);
+            var h = Vector128.LoadUnsafe(ref chars, 56);
+            var combined = ((a | b) | (c | d)) | ((e | f) | (g | h));
+            if (AdvSimd.Arm64.MaxAcross(combined).ToScalar() > byte.MaxValue)
+                return false;
+            var first = CoreStringSerializer.NarrowValidatedLatin1(a, b);
+            var second = CoreStringSerializer.NarrowValidatedLatin1(c, d);
+            var third = CoreStringSerializer.NarrowValidatedLatin1(e, f);
+            var fourth = CoreStringSerializer.NarrowValidatedLatin1(g, h);
+            first.StoreUnsafe(ref bytes);
+            second.StoreUnsafe(ref bytes, 16);
+            third.StoreUnsafe(ref bytes, 32);
+            fourth.StoreUnsafe(ref bytes, 48);
+            return true;
         }
 
         /// <summary>Widens a complete eight-byte input directly from the low SIMD lane on ARM64.</summary>
@@ -733,17 +796,47 @@ namespace LuminPack.Burst
                 return;
             }
 
-            nuint tail = length - 16;
-            for (; i < tail; i += 16)
+            if (AdvSimd.Arm64.IsSupported)
             {
-                var(lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, i));
-                lower.StoreUnsafe(ref destination, i);
-                upper.StoreUnsafe(ref destination, i + 8);
+                // Align the middle stores after one complete leading block. This is only a hint.
+                // Every later access uses a managed reference and also works after relocation.
+                if (length >= 128)
+                {
+                    WidenLatin1Block128(ref source, ref destination, 0);
+                    // Skip 1 to 16 initialized code units to reach the next 32-byte boundary.
+                    i = 16 - (((nuint)LuminPackMarshal.AddressOf(ref destination) >> 1) & 15);
+                }
+
+                for (; i + 64 <= length; i += 64)
+                {
+                    ref byte bytes = ref Unsafe.Add(ref source, i);
+                    ref ushort chars = ref Unsafe.Add(ref destination, i);
+                    WidenLatin1Block128(ref bytes, ref chars, 0);
+                    WidenLatin1Block128(ref bytes, ref chars, 16);
+                    WidenLatin1Block128(ref bytes, ref chars, 32);
+                    WidenLatin1Block128(ref bytes, ref chars, 48);
+                }
+
+                if (i == length)
+                    return;
             }
 
-            var(first, second) = Vector128.Widen(Vector128.LoadUnsafe(ref source, tail));
-            first.StoreUnsafe(ref destination, tail);
-            second.StoreUnsafe(ref destination, tail + 8);
+            nuint tail = length - 16;
+            for (; i < tail; i += 16)
+                WidenLatin1Block128(ref source, ref destination, i);
+            WidenLatin1Block128(ref source, ref destination, tail);
+        }
+
+        /// <summary>Widens one complete 16-byte block in a validated Latin-1 input.</summary>
+        /// <param name="source">The first payload byte.</param>
+        /// <param name="destination">The first character in the unpublished string.</param>
+        /// <param name="offset">The first byte and character of the block.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe void WidenLatin1Block128(ref byte source, ref ushort destination, nuint offset)
+        {
+            var(lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, offset));
+            lower.StoreUnsafe(ref destination, offset);
+            upper.StoreUnsafe(ref destination, offset + 8);
         }
 
         /// <summary>Widens one complete 32-byte block in the validated Latin-1 input.</summary>
@@ -812,6 +905,19 @@ namespace LuminPack.Burst
             return true;
         }
 
+        /// <summary>Compares sixteen low bytes while rejecting every nonzero high byte on little-endian ARM64.</summary>
+        /// <param name="source">The first payload byte.</param>
+        /// <param name="chars">The first candidate character.</param>
+        /// <param name="offset">A complete sixteen-character window within both ranges.</param>
+        /// <returns>Zero in every lane for identical characters.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe Vector128<byte> Latin1Difference(ref byte source, ref ushort chars, nuint offset)
+        {
+            var first = Vector128.LoadUnsafe(ref chars, offset).AsByte();
+            var second = Vector128.LoadUnsafe(ref chars, offset + 8).AsByte();
+            return (AdvSimd.Arm64.UnzipEven(first, second) ^ Vector128.LoadUnsafe(ref source, offset)) | AdvSimd.Arm64.UnzipOdd(first, second);
+        }
+
         /// <summary>Compares more than sixteen Latin-1 bytes with their candidate characters.</summary>
         /// <param name="source">The first payload byte.</param>
         /// <param name="chars">The first candidate character.</param>
@@ -835,6 +941,28 @@ namespace LuminPack.Burst
                 return ((tailLower256 ^ Vector256.LoadUnsafe(ref chars, last256)) | (tailUpper256 ^ Vector256.LoadUnsafe(ref chars, last256 + 16))) == Vector256<ushort>.Zero;
             }
 
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && length >= 32)
+            {
+                // Cover two complete 32-character blocks from opposite ends. The last pair can overlap.
+                // Continuing requires a gap, so the upper bound always remains valid for a 16-byte tail.
+                do
+                {
+                    length -= 32;
+                    ref byte head = ref Unsafe.Add(ref source, i);
+                    ref ushort first = ref Unsafe.Add(ref chars, i);
+                    ref byte tail = ref Unsafe.Add(ref source, length);
+                    ref ushort last = ref Unsafe.Add(ref chars, length);
+                    var a = Latin1Difference(ref head, ref first, 0) | Latin1Difference(ref head, ref first, 16);
+                    var b = Latin1Difference(ref tail, ref last, 0) | Latin1Difference(ref tail, ref last, 16);
+                    if ((a | b) != Vector128<byte>.Zero)
+                        return false;
+                    i += 32;
+                    if (i >= length)
+                        return true;
+                }
+                while (i + 32 <= length);
+            }
+
             nuint last128 = length - 16;
             for (; i < last128; i += 16)
             {
@@ -847,7 +975,7 @@ namespace LuminPack.Burst
             return ((tailLower ^ Vector128.LoadUnsafe(ref chars, last128)) | (tailUpper ^ Vector128.LoadUnsafe(ref chars, last128 + 8))) == Vector128<ushort>.Zero;
         }
 
-        // Core source SHA256: Core/LuminPackWriter.Strings.cs 0B77BD0E9C63787815CDBCF34AB679BAB12B9D1A57472FD43432F6C8F2F2968E
+        // Core source SHA256: Core/LuminPackWriter.Strings.cs 0CCE4174507D4D866A1C12CBB7D7082838FAF20145B31780E25B82D475860100
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
         /// <param name="record">The first record byte, followed by room for the raw form.</param>
         /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>
@@ -863,9 +991,7 @@ namespace LuminPack.Burst
             var end = Vector128.LoadUnsafe(ref chars, tail);
             if (((head | end) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
             {
-                var packed = CoreStringSerializer.NarrowValidatedLatin1(head, end).AsUInt64();
-                KernelMemory.WriteUnaligned(ref payload, packed.ToScalar());
-                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref payload, tail), packed.GetElement(1));
+                StoreShortLatin1(ref payload, tail, head, end);
                 KernelMemory.WriteUnaligned(ref record, Latin1Header(length));
                 return sizeof(int) + length;
             }
@@ -884,6 +1010,26 @@ namespace LuminPack.Burst
         /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int TryWriteShortLatin1Pair(ref byte current, ReadOnlySpan<char> first, ReadOnlySpan<char> second, int gap = 0) => TryWriteLatin1Pair(ref current, first, second, first.Length, second.Length, gap);
+        /// <summary>Narrows two validated windows directly into their compact payload.</summary>
+        /// <param name="payload">The start of the bounded eight-to-sixteen-byte payload.</param>
+        /// <param name="tail">The payload length minus eight.</param>
+        /// <param name="first">The first eight Latin-1 code units.</param>
+        /// <param name="last">The last eight Latin-1 code units.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void StoreShortLatin1(ref byte payload, nuint tail, Vector128<ushort> first, Vector128<ushort> last)
+        {
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                AdvSimd.ExtractNarrowingLower(first).StoreUnsafe(ref payload);
+                AdvSimd.ExtractNarrowingLower(last).StoreUnsafe(ref payload, tail);
+                return;
+            }
+
+            var packed = CoreStringSerializer.NarrowValidatedLatin1(first, last).AsUInt64();
+            KernelMemory.WriteUnaligned(ref payload, packed.ToScalar());
+            KernelMemory.WriteUnaligned(ref Unsafe.Add(ref payload, tail), packed.GetElement(1));
+        }
+
         /// <summary>Stores a validated-width compact pair, leaving any gap untouched.</summary>
         /// <param name="current">Room for both headers, the two compact payloads and the gap.</param>
         /// <param name="first">The first immutable string.</param>
@@ -906,11 +1052,10 @@ namespace LuminPack.Burst
                 if (((a | c) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                     return 0;
                 const int record = sizeof(int) + 8;
-                var both = CoreStringSerializer.NarrowValidatedLatin1(a, c).AsUInt64();
                 KernelMemory.WriteUnaligned(ref current, Latin1Header(8));
-                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref current, sizeof(int)), both.ToScalar());
+                AdvSimd.ExtractNarrowingLower(a).StoreUnsafe(ref Unsafe.Add(ref current, sizeof(int)));
                 KernelMemory.WriteUnaligned(ref Unsafe.Add(ref current, record + gap), Latin1Header(8));
-                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref current, record + sizeof(int) + gap), both.GetElement(1));
+                AdvSimd.ExtractNarrowingLower(c).StoreUnsafe(ref Unsafe.Add(ref current, record + sizeof(int) + gap));
                 return 2 * record;
             }
 
@@ -918,17 +1063,13 @@ namespace LuminPack.Burst
             var d = Vector128.LoadUnsafe(ref secondChars, secondTail);
             if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                 return 0;
-            var left = CoreStringSerializer.NarrowValidatedLatin1(a, b).AsUInt64();
-            var right = CoreStringSerializer.NarrowValidatedLatin1(c, d).AsUInt64();
             KernelMemory.WriteUnaligned(ref current, Latin1Header(firstLength));
             ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
-            KernelMemory.WriteUnaligned(ref leftBytes, left.ToScalar());
-            KernelMemory.WriteUnaligned(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
+            StoreShortLatin1(ref leftBytes, firstTail, a, b);
             ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)(firstLength + gap));
             KernelMemory.WriteUnaligned(ref next, Latin1Header(secondLength));
             ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
-            KernelMemory.WriteUnaligned(ref rightBytes, right.ToScalar());
-            KernelMemory.WriteUnaligned(ref Unsafe.Add(ref rightBytes, secondTail), right.GetElement(1));
+            StoreShortLatin1(ref rightBytes, secondTail, c, d);
             return 2 * sizeof(int) + firstLength + secondLength;
         }
 
@@ -969,7 +1110,7 @@ namespace LuminPack.Burst
             return sizeof(int) + bytes;
         }
 
-        // Core source SHA256: Core/LuminPackReader.Strings.cs 208DDF58F7C8A68D3BF93E4397E87BFDC72A6AB2408A522A9A92D8CD6709B59D
+        // Core source SHA256: Core/LuminPackReader.Strings.cs BA137473959C3D6834FACEE88AE88EA71E947A277C20885F8CBCC0BB862A9756
         internal static bool ValidateTokenSurrogatesAvx2(ReadOnlySpan<char> suffix)
         {
             var mask = Vector256.Create((ushort)0xfc00);

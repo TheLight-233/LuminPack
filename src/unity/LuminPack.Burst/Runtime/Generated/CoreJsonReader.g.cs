@@ -1275,7 +1275,7 @@ namespace LuminPack.Burst
             return (invalid & ((1u << firstQuote) - 1)) == 0 ? firstQuote >> 1 : -1;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8.cs A2FD6123320B24BD076AD952B3A242724DECFC8BEF50CE8C857DBE2EADBBDFFB
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8.cs 2FC264921E2A0F5CACC9EE776CC6CEED68D7513FEFA9898FDC9A38483B465EE6
         /// <summary>Finds the first special byte while proving a literal ASCII prefix in sixteen-byte groups.</summary>
         /// <param name="source">The remaining window starting just after the opening quote.</param>
         /// <param name="ascii">Whether the complete literal prefix is ASCII.</param>

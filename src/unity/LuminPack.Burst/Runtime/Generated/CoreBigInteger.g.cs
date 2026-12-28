@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreBigInteger
     {
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.BigInteger.cs 47B2FCB6D7C18011BE0AF889D7CF46A0EFBC8046DF98D4B4E585853E3898FD7B
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.BigInteger.cs EBE3673CF4730E004113E70111C9FA48A6A13360B6D030FAEA65B3665BFDF46E
         /// <summary>Checks whether a validated magnitude prefix contains only zero bytes.</summary>
         /// <param name="source">The complete prefix, excluding its negative sign byte, with length divisible by four.</param>
         /// <returns>Whether every byte is zero.</returns>

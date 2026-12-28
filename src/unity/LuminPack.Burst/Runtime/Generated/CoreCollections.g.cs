@@ -140,7 +140,7 @@ namespace LuminPack.Burst
             return true;
         }
 
-        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs 833A59C7C3869D2BC33E6D2487F66DB159C86007615692DF31E96FEC69E3C91F
+        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs D5EB98FECA24C3E81A438657403AF6C2192F241DB7116C920FF96535199BF50D
         internal static int AcceptPackedInt32Children(ref byte pairs, ref byte nodes, int childCount)
         {
             ref byte children = ref Unsafe.Add(ref pairs, 8);
@@ -187,7 +187,7 @@ namespace LuminPack.Burst
             return accepted;
         }
 
-        // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 70D35F54F9F5AB688DDB25160AB11ED3C4A14BDD398F139831A247B5DCFD8DAF
+        // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 8AFE6AF4CA3E270549B20E0C9805262EC438EF2FAA6E55F921A76C6D758E8F2C
         /// <summary>Transfers a packed key and value as one word or a bounded block on narrow targets.</summary>
         /// <param name="source">Eight input bytes.</param>
         /// <param name="target">Eight output bytes.</param>
@@ -344,7 +344,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs 191F95001A014EFA502EE0133EE517A16A9E7D8D54533D2D06DD7FD160CA6448
+        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs F31E9EE4CF01631C2103F615596227AE6F078176143C62845291342E0395FBC2
         /// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
         /// <param name="width">The element width.</param>
         /// <returns>Whether this target can reverse groups of complete elements.</returns>

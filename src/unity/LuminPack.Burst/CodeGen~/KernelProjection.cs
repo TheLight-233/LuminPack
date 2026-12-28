@@ -15,7 +15,7 @@ internal static class KernelProjection
     {
         const string scan = "Core/Json/LuminPackJsonStringScan.cs";
         output.AppendLine("internal static unsafe class CoreJsonString\n{");
-        AppendVerbatim(output, root, scan, "StopMask", "LiteralLength");
+        AppendVerbatim(output, root, scan, "StopMask", "LiteralLength", "Utf16SpecialLanes", "Utf16Stop");
         Project(scan, "IndexOfSpecial", "IndexOfSpecialInRun");
         output.AppendLine("}");
         output.AppendLine("internal static unsafe class CoreUtf8Runs\n{");

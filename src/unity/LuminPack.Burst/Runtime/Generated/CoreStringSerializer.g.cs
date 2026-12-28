@@ -16,7 +16,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreStringSerializer
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs 83932015DAAED2F56A189040A832CD1E6ABAC2B50595F6F0E1419A0EFFC94A41
+        // Core source SHA256: Utility/Text/StringSerializer.cs C593654A8B226F4EB571AB36CFCA1FA35BDE1DC9D839E421327FFA4F85D6E76A
         /// <summary>Performs the prefer custom simd step for the current operation.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="destinationLength">The destination length used by this operation.</param>
@@ -1104,6 +1104,13 @@ namespace LuminPack.Burst
                     return ((KernelMemory.ReadUnaligned<ulong>(ref source) ^ KernelMemory.ReadUnaligned<ulong>(ref candidate)) | (KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(bytes - 8))) ^ KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref candidate, (nint)(uint)(bytes - 8))))) == 0;
                 }
 
+                if ((uint)(bytes - 4) < 4)
+                {
+                    return ((KernelMemory.ReadUnaligned<uint>(ref source) ^ KernelMemory.ReadUnaligned<uint>(ref candidate)) | (KernelMemory.ReadUnaligned<uint>(ref Unsafe.Add(ref source, bytes - 4)) ^ KernelMemory.ReadUnaligned<uint>(ref Unsafe.Add(ref candidate, bytes - 4)))) == 0;
+                }
+
+                if (bytes == 2)
+                    return KernelMemory.ReadUnaligned<ushort>(ref source) == KernelMemory.ReadUnaligned<ushort>(ref candidate);
                 for (int i = 0; i < bytes; i++)
                 {
                     if (Unsafe.Add(ref source, (nint)(uint)(i)) != Unsafe.Add(ref candidate, (nint)(uint)(i)))

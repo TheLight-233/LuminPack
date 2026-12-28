@@ -31,7 +31,7 @@ namespace LuminPack.Burst
             return (byte)(value < 10 ? '0' + value : 'a' + (value - 10));
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonWriter.Strings.cs 7C9AF24AAA361DFD2335E6D16DAF4A74905E729CE751C2EFBF3130CFEF9D79FB
+        // Core source SHA256: Core/Json/LuminPackJsonWriter.Strings.cs 5659C77D1A15A2A51830BB83622E694299AEAA47A33ED6329043CB9B943DA1D4
         /// <summary>Encodes a non-ASCII scalar inside a previously checked output window.</summary>
         /// <param name="destination">The first available byte.</param>
         /// <param name="scalar">The decoded Unicode scalar.</param>

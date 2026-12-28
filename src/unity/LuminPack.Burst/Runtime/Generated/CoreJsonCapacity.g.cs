@@ -9,7 +9,7 @@ using BitOperations = LuminPack.Burst.KernelBits;
 
 namespace LuminPack.Burst
 {
-    // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 95C4C549BDD412B13B9B3252E1D0B9238606D21D081E9A76456234F6C3662447
+    // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs F81724BF6E02B54716A12D82568170F75F27A6FBA17876CA422F13695A697C51
     internal static unsafe class CoreJsonCapacity
     {
         /// <summary>Scans complete UTF-8 blocks with cross-block quote and escape state.</summary>
@@ -704,7 +704,7 @@ namespace LuminPack.Burst
             return -1;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 95C4C549BDD412B13B9B3252E1D0B9238606D21D081E9A76456234F6C3662447
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs F81724BF6E02B54716A12D82568170F75F27A6FBA17876CA422F13695A697C51
         /// <summary>Computes inclusive quote parity for the valid lanes in this block.</summary>
         /// <param name="quotes">Positions of unescaped quotes.</param>
         /// <param name="width">The number of valid lanes.</param>
