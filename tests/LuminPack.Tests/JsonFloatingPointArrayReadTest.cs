@@ -72,12 +72,12 @@ public sealed class JsonFloatingPointArrayReadTest
     /// <typeparam name="T">The target precision.</typeparam>
     /// <param name="encoding">The matching document encoding.</param>
     /// <param name="numbers">Comma-separated finite numbers.</param>
-    private static unsafe void Check<TOptions, T>(Encoding encoding, string numbers)
+    private static void Check<TOptions, T>(Encoding encoding, string numbers)
         where TOptions : struct, ILuminPackOptions where T : unmanaged, IFloatingPointIeee754<T>
     {
         T[] expected = numbers.Split(',').Select(token => T.Parse(token, CultureInfo.InvariantCulture)).ToArray();
         byte[] bytes = [0xFF, .. encoding.GetBytes("[[" + numbers + "],17]"), 0xFF];
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
             var reader = new LuminPackJsonReader(ref input, null!);
@@ -131,12 +131,12 @@ public sealed class JsonFloatingPointArrayReadTest
     /// <typeparam name="TOptions">The JSON profile.</typeparam>
     /// <typeparam name="T">The target precision.</typeparam>
     /// <param name="numbers">The finite values to read.</param>
-    private static unsafe void CheckFresh<TOptions, T>(string numbers)
+    private static void CheckFresh<TOptions, T>(string numbers)
         where TOptions : struct, ILuminPackOptions where T : unmanaged, IFloatingPointIeee754<T>
     {
         T[] expected = numbers.Split(',').Select(token => T.Parse(token, CultureInfo.InvariantCulture)).ToArray();
         byte[] bytes = Encoding.UTF8.GetBytes(" [[" + numbers + "],17]");
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes.AsSpan(1);
             var reader = new LuminPackJsonReader(ref input, null!);
@@ -190,9 +190,9 @@ public sealed class JsonFloatingPointArrayReadTest
         }
         byte[] complete = Encoding.UTF8.GetBytes("[" + values + ",-12345678.12345678901e-10]");
         for (int end = 1; end < complete.Length; end++)
-            Decline<StrictUtf8, double>(complete.AsSpan(0, end));
+            Decline<StrictUtf8, double>(complete.AsMemory(0, end));
         Decline<StrictUtf8, float>(Encoding.UTF8.GetBytes("[3.5e38," + values + "]"));
-        Decline<TestStrictUtf16Token, double>(Encoding.Unicode.GetBytes("[" + values + "]").AsSpan()[..^1]);
+        Decline<TestStrictUtf16Token, double>(Encoding.Unicode.GetBytes("[" + values + "]").AsMemory()[..^1]);
         Decline<StrictUtf8, decimal>(complete);
         Decline<StrictUtf8, double?>(complete);
         Decline<LuminPackUtf8VarIntOptions, double>(complete);
@@ -203,11 +203,12 @@ public sealed class JsonFloatingPointArrayReadTest
     /// <typeparam name="TOptions">The document profile.</typeparam>
     /// <typeparam name="T">The requested precision.</typeparam>
     /// <param name="input">A run that cannot be staged.</param>
-    private static unsafe void Decline<TOptions, T>(ReadOnlySpan<byte> input) where TOptions : struct, ILuminPackOptions
+    private static void Decline<TOptions, T>(ReadOnlyMemory<byte> input) where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pin = input)
+        using (input.Pin())
         {
-            var reader = new LuminPackJsonReader(ref input, null!);
+            var span = input.Span;
+            var reader = new LuminPackJsonReader(ref span, null!);
             reader.TryConsumeArrayStart<TOptions>();
             int position = reader.Position;
             byte grammar = reader.GrammarState;
@@ -229,7 +230,7 @@ public sealed class JsonFloatingPointArrayReadTest
 
     /// <summary>Checks the committed row boundary, parent grammar and unused lease slots at every depth transition.</summary>
     [Fact]
-    public unsafe void FreshRowsStopBeforeTheFirstUnconfirmedSibling()
+    public void FreshRowsStopBeforeTheFirstUnconfirmedSibling()
     {
         if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian)
             return;
@@ -244,7 +245,7 @@ public sealed class JsonFloatingPointArrayReadTest
             string suffix = new string(']', depth);
             byte[] data = Encoding.UTF8.GetBytes(" " + prefix + first + "," + second + "," + third +
                 ",[ 0.00000000000000000000000000000000001]" + suffix);
-            fixed (byte* pin = data)
+            using (data.AsMemory().Pin())
             {
                 ReadOnlySpan<byte> input = data.AsSpan(1);
                 var reader = new LuminPackJsonReader(ref input, null!);

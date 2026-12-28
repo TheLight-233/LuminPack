@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -169,7 +170,7 @@ public sealed class StableStringDictionaryTest
         else
             Assert.True(previous.MoveNext());
         Assert.Equal(items, target.ToArray());
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
             CheckOrdered(target, LuminPackSerializer.Serialize(target), expected);
     }
 
@@ -179,7 +180,7 @@ public sealed class StableStringDictionaryTest
     {
         var source = Enumerable.Range(1, 24).ToDictionary(n => new string((char)(0xe0 + n), n), n => n * 3);
         var target = source.ToDictionary(pair => new string(pair.Key.AsSpan()), _ => -1);
-        if (IntPtr.Size != 8 || !LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
             return;
 
         var keys = target.Keys.ToArray();
@@ -221,7 +222,7 @@ public sealed class StableStringDictionaryTest
     public void OrderedValuesPreserveFloatingPointPayloads()
     {
         var target = new Dictionary<string, double> { ["same"] = 42, ["zero"] = 0.0, ["nan"] = double.NaN };
-        if (IntPtr.Size != 8 || !LuminPackMarshal.TryGetDenseDictionaryView(target, out _))
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !LuminPackMarshal.TryGetDenseDictionaryView(target, out _))
             return;
         var source = new Dictionary<string, double>(target)
         {

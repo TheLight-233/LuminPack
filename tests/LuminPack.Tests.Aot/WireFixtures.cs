@@ -19,7 +19,7 @@ internal static partial class WireFixtures
 
     /// <summary>Registers the closed binary fixture operations used by the generic wire harness.</summary>
     [ModuleInitializer]
-    internal static unsafe void RegisterFixtures()
+    internal static void RegisterFixtures()
     {
         LuminPackSerializer.Register<int, LuminPackUtf8LengthOptions>(WriteFixture0<LuminPackUtf8LengthOptions>, ReadFixture0<LuminPackUtf8LengthOptions>);
         LuminPackSerializer.Register<int, LuminPackUtf16LengthOptions>(WriteFixture0<LuminPackUtf16LengthOptions>, ReadFixture0<LuminPackUtf16LengthOptions>);

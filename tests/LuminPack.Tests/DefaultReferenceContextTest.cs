@@ -10,7 +10,7 @@ namespace LuminPackUnitTest;
 
 /// <summary>Separates independent implicit reference scopes while preserving explicitly shared scopes.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public unsafe class DefaultReferenceContextTest
+public class DefaultReferenceContextTest
 {
 #if LUMINPACK_NEXT_GENERATOR
     /// <summary>Checks the isolated state extension at the boundary between compact and extended reference ids.</summary>
@@ -125,7 +125,7 @@ public unsafe class DefaultReferenceContextTest
         Assert.Same(Read(full,sharedRead),Read(reference,sharedRead));
         sharedWrite.Reset();
         Assert.Equal(full,Write(source,sharedWrite));
-        LuminPackWriter copied=default;
+        scoped LuminPackWriter copied=default;
         writer.CopyTo(ref copied);
         Assert.Same(writer.OptionState,copied.OptionState);
     }
@@ -261,9 +261,9 @@ public unsafe class DefaultReferenceContextTest
     /// <returns>The complete reference graph.</returns>
     private static ContextNode Read(byte[] bytes,LuminPackReaderOptionalState? state=null)
     {
-        fixed(byte* pointer=bytes)
+        using (bytes.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> input=new(pointer,bytes.Length);
+            ReadOnlySpan<byte> input=bytes.AsSpan(0, bytes.Length);
             var reader=new LuminPackReader(ref input,state);
             ContextNode? value=null;
             LuminPackSerializer.Deserialize(ref reader,ref value);

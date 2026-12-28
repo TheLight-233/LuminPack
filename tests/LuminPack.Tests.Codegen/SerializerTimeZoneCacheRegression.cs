@@ -563,11 +563,11 @@ internal static class SerializerTimeZoneCacheRegression
                     if(expected!=actual)throw new Exception("Time-zone state mismatch: "+typeof(T).Name+" / "+json+" / "+selected+" / "+Convert.ToBase64String(input)+" / expected "+expected+" / actual "+actual);
                 }
             }
-            private static unsafe string State<T>(byte[] input,bool json,bool selected,bool generated) where T:struct,ILuminPackOptions
+            private static string State<T>(byte[] input,bool json,bool selected,bool generated) where T:struct,ILuminPackOptions
             {
-                fixed(byte* address=input)
+                using (input.AsMemory().Pin())
                 {
-                    ReadOnlySpan<byte> span=new ReadOnlySpan<byte>(address,input.Length);TimeZoneInfo value=Sentinel;string failure="success";
+                    ReadOnlySpan<byte> span=input.AsSpan(0, input.Length);TimeZoneInfo value=Sentinel;string failure="success";
                     if(json)
                     {
                         using var options=new LuminPackReaderOptionalState();

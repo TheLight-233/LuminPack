@@ -132,7 +132,7 @@ public sealed class ImmutableScalarPayloadTest
                 Assert.NotSame(prior, current);
                 Assert.Equal(items, current.ToArray());
                 Assert.Equal(saved, prior.ToArray());
-                if (IntPtr.Size == 8 && count >= 24 && saved.Length != 0)
+                if (Unsafe.SizeOf<IntPtr>() == 8 && count >= 24 && saved.Length != 0)
                 {
                     T fresh = null!;
                     Assert.Equal(wire.Length, read(wire, ref fresh));
@@ -416,7 +416,7 @@ public sealed class ImmutableScalarPayloadTest
             left = LuminPackSerializer.Deserialize<ImmutableList<int>>(first);
             right = LuminPackSerializer.Deserialize<ImmutableList<int>>(second);
         }
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
         {
             Assert.Same(left, LuminPackSerializer.Deserialize<ImmutableList<int>>(first));
             Assert.Same(right, LuminPackSerializer.Deserialize<ImmutableList<int>>(second));
@@ -604,7 +604,7 @@ public sealed class ImmutableScalarPayloadTest
                 Assert.NotSame(left, target);
                 Assert.Equal(first, target.ToArray());
                 Assert.Equal(second, right.ToArray());
-                if (IntPtr.Size == 8 && RuntimeFeature.IsDynamicCodeCompiled &&
+                if (Unsafe.SizeOf<IntPtr>() == 8 && RuntimeFeature.IsDynamicCodeCompiled &&
                     left is ImmutableStack<int> previous && target is ImmutableStack<int> replacement)
                     Assert.Same(previous.Pop(), replacement.Pop());
                 left = target;
@@ -653,7 +653,7 @@ public sealed class ImmutableScalarPayloadTest
             Assert.Equal(first, left);
             Assert.Equal(second, right);
         }
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
         {
             Assert.Same(left, LuminPackSerializer.Deserialize<IImmutableQueue<int>>(a));
             Assert.Same(right, LuminPackSerializer.Deserialize<ImmutableQueue<int>>(b));
@@ -688,7 +688,7 @@ public sealed class ImmutableScalarPayloadTest
         }
         Assert.Equal(Enumerable.Range(10, 9), stack);
         Assert.Equal(Enumerable.Range(10, 9), queue);
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
         {
             Assert.Same(stack, LuminPackSerializer.Deserialize<IImmutableStack<int>>(bytes));
             Assert.Same(queue, LuminPackSerializer.Deserialize<IImmutableQueue<int>>(bytes));

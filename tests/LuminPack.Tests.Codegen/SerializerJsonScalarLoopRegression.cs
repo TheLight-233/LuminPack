@@ -35,7 +35,7 @@ internal static class SerializerJsonScalarLoopRegression
                 public double B { get; }
                 public Bound(float a, double b) { A = a; B = b; }
             }
-            public static unsafe class ScalarEntry
+            public static class ScalarEntry
             {
                 public static void Check()
                 {

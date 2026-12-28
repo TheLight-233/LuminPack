@@ -148,7 +148,7 @@ public sealed class JsonContainerEndTest
     [InlineData(192)]
     [InlineData(257)]
     [InlineData(513)]
-    public unsafe void TrustedLookaheadKeepsTheOriginalStack(int depth)
+    public void TrustedLookaheadKeepsTheOriginalStack(int depth)
     {
         string prefix = new string('[', depth);
         string suffix = new string(']', depth);
@@ -156,7 +156,7 @@ public sealed class JsonContainerEndTest
         {
             string text = prefix + "{\"first\":[{},[17]]" + (malformed ? "]" : "}") + suffix;
             var data = Encoding.UTF8.GetBytes(text);
-            fixed (byte* pin = data)
+            using (data.AsMemory().Pin())
             {
                 ReadOnlySpan<byte> input = data;
                 var reader = new LuminPackJsonReader(ref input, null);

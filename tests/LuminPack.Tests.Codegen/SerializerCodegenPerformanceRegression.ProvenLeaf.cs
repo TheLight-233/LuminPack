@@ -289,7 +289,7 @@ internal static partial class SerializerCodegenPerformanceRegression
                 LuminPackSerializer.Serialize(new NullableField[1]);
                 return Cases + ":" + Convert.ToHexString(SHA256.HashData(Summary.ToArray()));
             }
-            private static unsafe void Profile<P>() where P : struct, ILuminPackOptions
+            private static void Profile<P>() where P : struct, ILuminPackOptions
             {
                 foreach (int count in new[] { 0, 1, 2, 8, 33, 128 })
                 foreach (int length in new[] { 0, 1, 3, 8, 17, 64, 257, 4097 })
@@ -327,9 +327,9 @@ internal static partial class SerializerCodegenPerformanceRegression
                             byte[] storage = Enumerable.Repeat((byte)0xCC, bound + 64).ToArray();
                             string error = "none";
                             int cursor;
-                            fixed (byte* pinned = storage)
+                            using (storage.AsMemory().Pin())
                             {
-                                Span<byte> window = new(pinned, width);
+                                Span<byte> window = storage.AsSpan(0, width);
                                 var state = new LuminPackWriter(ref window);
                                 try { LuminPackSerializer.Serialize<Leaf[], P>(ref state, in source); }
                                 catch (Exception exception) { error = exception.GetType().FullName; }

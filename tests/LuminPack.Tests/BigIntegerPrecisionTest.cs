@@ -236,12 +236,12 @@ public class BigIntegerPrecisionTest
     /// <param name="state">The caller-owned state.</param>
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
     /// <returns>The parsed integer.</returns>
-    private static unsafe BigInteger ReadDirect<TOptions>(byte[] input, LuminPackReaderOptionalState state)
+    private static BigInteger ReadDirect<TOptions>(byte[] input, LuminPackReaderOptionalState state)
         where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pointer = input)
+        using (input.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> data = new ReadOnlySpan<byte>(pointer, input.Length);
+            ReadOnlySpan<byte> data = input.AsSpan(0, input.Length);
             var reader = new LuminPackJsonReader(ref data, state);
             return reader.ReadBigInteger<TOptions>();
         }

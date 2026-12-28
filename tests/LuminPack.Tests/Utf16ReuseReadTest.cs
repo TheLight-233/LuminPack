@@ -217,12 +217,12 @@ public sealed class Utf16ReuseReadTest
     /// <param name="result">The parsed result, or null on failure.</param>
     /// <param name="position">The final Reader cursor.</param>
     /// <returns>The original parsing failure, or null on success.</returns>
-    private static unsafe Exception? TryRead<TOptions>(byte[] record, int offset, int length, string? current,
+    private static Exception? TryRead<TOptions>(byte[] record, int offset, int length, string? current,
         out string? result, out int position) where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pointer = record)
+        using (record.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> input = new(pointer + offset, length);
+            ReadOnlySpan<byte> input = record.AsSpan(offset, length);
             var reader = new LuminPackReader(ref input);
             result = null;
             try

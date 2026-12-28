@@ -8,7 +8,7 @@ using System.Runtime.Intrinsics.X86;
 using System.Text.Json;
 using LuminPack.Code;
 
-internal static unsafe class Ci57CopyProbe
+internal static class Ci57CopyProbe
 {
     private const int CopyBytes = 16 * 1024;
     private const int Alignment = 64;
@@ -43,42 +43,41 @@ internal static unsafe class Ci57CopyProbe
             Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") != "0")
             throw new InvalidOperationException("The probe requires Linux x64, four processors and FullOpts with Server GC.");
 
-        byte* source = null;
-        byte* destination = null;
-        try
+        ref byte source = ref AlignedBuffer(CopyBytes + Alignment);
+        ref byte destination = ref AlignedBuffer(CopyBytes);
+        uint pattern = 1;
+        for (int index = 0; index < CopyBytes + Alignment; index++)
         {
-            source = (byte*)NativeMemory.AlignedAlloc(CopyBytes + Alignment, Alignment);
-            destination = (byte*)NativeMemory.AlignedAlloc(CopyBytes, Alignment);
-            if ((((nuint)source | (nuint)destination) & (Alignment - 1)) != 0)
-                throw new InvalidOperationException("The copy buffers are not cache-line aligned.");
-            uint pattern = 1;
-            for (int index = 0; index < CopyBytes + Alignment; index++)
-            {
-                pattern = unchecked(pattern * 1664525 + 1013904223);
-                source[index] = (byte)(pattern >> 24);
-            }
-            CheckCopy(destination, source, 13);
-            CheckCopy(destination, source, 16);
-            Measure(destination, source, 13);
-            Measure(destination, source, 16);
-            for (int round = 0; round < Rounds; round++)
-            {
-                bool first13 = (round & 1) == 0;
-                double first = Measure(destination, source, first13 ? 13 : 16);
-                double second = Measure(destination, source, first13 ? 16 : 13);
-                double offset13 = first13 ? first : second;
-                double offset16 = first13 ? second : first;
-                Emit(new { Kind = "Sample", Round = round, FirstOffset = first13 ? 13 : 16,
-                    Offset13Nanoseconds = offset13, Offset16Nanoseconds = offset16, Offset13Over16 = offset13 / offset16 });
-            }
-            CheckCopy(destination, source, 13);
-            CheckCopy(destination, source, 16);
+            pattern = unchecked(pattern * 1664525 + 1013904223);
+            Unsafe.Add(ref source, index) = (byte)(pattern >> 24);
         }
-        finally
+        CheckCopy(ref destination, ref source, 13);
+        CheckCopy(ref destination, ref source, 16);
+        Measure(ref destination, ref source, 13);
+        Measure(ref destination, ref source, 16);
+        for (int round = 0; round < Rounds; round++)
         {
-            NativeMemory.AlignedFree(destination);
-            NativeMemory.AlignedFree(source);
+            bool first13 = (round & 1) == 0;
+            double first = Measure(ref destination, ref source, first13 ? 13 : 16);
+            double second = Measure(ref destination, ref source, first13 ? 16 : 13);
+            double offset13 = first13 ? first : second;
+            double offset16 = first13 ? second : first;
+            Emit(new { Kind = "Sample", Round = round, FirstOffset = first13 ? 13 : 16,
+                Offset13Nanoseconds = offset13, Offset16Nanoseconds = offset16, Offset13Over16 = offset13 / offset16 });
         }
+        CheckCopy(ref destination, ref source, 13);
+        CheckCopy(ref destination, ref source, 16);
+    }
+
+    /// <summary>Returns a cache-line-aligned reference into stationary storage.</summary>
+    /// <param name="length">The required number of accessible bytes.</param>
+    /// <returns>The first aligned byte.</returns>
+    private static ref byte AlignedBuffer(int length)
+    {
+        var buffer = GC.AllocateUninitializedArray<byte>(length + Alignment - 1, pinned: true);
+        ref byte first = ref MemoryMarshal.GetArrayDataReference(buffer);
+        nint address = Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref first);
+        return ref Unsafe.Add(ref first, -address & (Alignment - 1));
     }
 
     /// <summary>Measures managed copies at three source offsets and verifies both guard bytes.</summary>
@@ -198,10 +197,14 @@ internal static unsafe class Ci57CopyProbe
     /// <returns>Mean nanoseconds per copy.</returns>
     private static double Sample<T>(byte[] source, int offset, byte[][] targets, int length, int calls) where T : struct, ICopy
     {
-        ref byte first = ref source[offset];
+        ref byte first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(source), offset);
+        ref byte[] buffers = ref MemoryMarshal.GetArrayDataReference(targets);
         long start = Stopwatch.GetTimestamp();
         for (int call = 0; call < calls; call++)
-            T.Copy(ref targets[call & 7][1], ref first, length);
+        {
+            ref byte target = ref MemoryMarshal.GetArrayDataReference(Unsafe.Add(ref buffers, call & 7));
+            T.Copy(ref Unsafe.Add(ref target, 1), ref first, length);
+        }
         return Stopwatch.GetElapsedTime(start).TotalNanoseconds / calls;
     }
 
@@ -209,10 +212,10 @@ internal static unsafe class Ci57CopyProbe
     /// <param name="destination">The aligned destination.</param>
     /// <param name="source">The aligned source.</param>
     /// <param name="offset">The source displacement.</param>
-    private static void CheckCopy(byte* destination, byte* source, int offset)
+    private static void CheckCopy(ref byte destination, ref byte source, int offset)
     {
-        LuminPackMarshal.CopyBlockUnaligned(ref destination[0], ref source[offset], CopyBytes);
-        if (!new ReadOnlySpan<byte>(destination, CopyBytes).SequenceEqual(new ReadOnlySpan<byte>(source + offset, CopyBytes)))
+        LuminPackMarshal.CopyBlockUnaligned(ref destination, ref Unsafe.Add(ref source, offset), CopyBytes);
+        if (!MemoryMarshal.CreateReadOnlySpan(ref destination, CopyBytes).SequenceEqual(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, offset), CopyBytes)))
             throw new InvalidOperationException($"Incorrect copy at source offset {offset}.");
     }
 
@@ -221,11 +224,11 @@ internal static unsafe class Ci57CopyProbe
     /// <param name="source">The aligned source.</param>
     /// <param name="offset">The source displacement.</param>
     /// <returns>Mean nanoseconds per copy.</returns>
-    private static double Measure(byte* destination, byte* source, int offset)
+    private static double Measure(ref byte destination, ref byte source, int offset)
     {
         long start = Stopwatch.GetTimestamp();
         for (int call = 0; call < CallsPerRound; call++)
-            LuminPackMarshal.CopyBlockUnaligned(ref destination[0], ref source[offset], CopyBytes);
+            LuminPackMarshal.CopyBlockUnaligned(ref destination, ref Unsafe.Add(ref source, offset), CopyBytes);
         return Stopwatch.GetElapsedTime(start).TotalNanoseconds / CallsPerRound;
     }
 

@@ -235,18 +235,16 @@ public sealed unsafe class BurstHookTest : IDisposable
     {
         byte[] source = new byte[96];
         byte[] destination = new byte[64];
-        fixed (byte* inputBase = source)
-        fixed (byte* outputBase = destination)
         foreach (int inputOffset in Enumerable.Range(0, 8))
         foreach (int outputOffset in Enumerable.Range(1, 8))
         foreach (int length in new[] { 3, 4, 5, 7, 8, 9, 15, 16, 17, 32 })
         foreach (int capacity in new[] { length - 1, length, length + 1 })
         {
-            var text = new Span<char>(inputBase + inputOffset, length);
+            var text = MemoryMarshal.Cast<byte, char>(source.AsSpan(inputOffset, length * sizeof(char)));
             for (int index = 0; index < length; index++) text[index] = (char)('A' + index % 26);
             destination.AsSpan().Fill(0xA5);
-            var status = StringSerializer.TranscodeToUtf8(ref *(char*)(inputBase + inputOffset), length,
-                ref outputBase[outputOffset], capacity, out int consumed, out int produced);
+            var status = StringSerializer.TranscodeToUtf8(ref MemoryMarshal.GetReference(text), length,
+                ref MemoryMarshal.GetReference(destination.AsSpan(outputOffset)), capacity, out int consumed, out int produced);
             int written = Math.Min(length, capacity);
             Assert.Equal(capacity < length ? OperationStatus.DestinationTooSmall : OperationStatus.Done, status);
             Assert.Equal(written, consumed);
@@ -263,8 +261,6 @@ public sealed unsafe class BurstHookTest : IDisposable
     {
         byte[] source = new byte[64];
         byte[] destination = new byte[96];
-        fixed (byte* inputBase = source)
-        fixed (byte* outputBase = destination)
         foreach (int inputOffset in Enumerable.Range(0, 8))
         foreach (int outputOffset in Enumerable.Range(1, 8))
         foreach (int length in new[] { 3, 4, 5, 7, 8, 9, 15, 16, 17, 32 })
@@ -272,8 +268,8 @@ public sealed unsafe class BurstHookTest : IDisposable
         {
             for (int index = 0; index < length; index++) source[inputOffset + index] = (byte)('A' + index % 26);
             destination.AsSpan().Fill(0xA5);
-            var status = StringSerializer.TranscodeToUtf16(ref inputBase[inputOffset], length,
-                ref *(char*)(outputBase + outputOffset), capacity, out int consumed, out int produced);
+            var status = StringSerializer.TranscodeToUtf16(ref MemoryMarshal.GetReference(source.AsSpan(inputOffset)), length,
+                ref Unsafe.As<byte, char>(ref MemoryMarshal.GetReference(destination.AsSpan(outputOffset))), capacity, out int consumed, out int produced);
             int written = Math.Min(length, capacity);
             Assert.Equal(capacity < length ? OperationStatus.DestinationTooSmall : OperationStatus.Done, status);
             Assert.Equal(written, consumed);
@@ -382,9 +378,9 @@ public sealed unsafe class BurstHookTest : IDisposable
             if (!valid) Assert.All(output, b => Assert.Equal(0xA5, b));
             else Assert.Equal(Encoding.ASCII.GetBytes(text), output.AsSpan(1, text.Length).ToArray());
             byte[] buffer = new byte[256];
-            fixed (byte* pinned = buffer)
+            using (buffer.AsMemory().Pin())
             {
-                Span<byte> window = new(pinned, buffer.Length);
+                Span<byte> window = buffer;
                 using var state = new LuminPackWriterOptionalState();
                 var writer = new LuminPackJsonWriter(ref window, state);
                 int encodeBefore = _encodeCalls;

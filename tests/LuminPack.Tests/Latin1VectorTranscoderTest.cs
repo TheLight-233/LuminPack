@@ -33,7 +33,7 @@ public class Latin1VectorTranscoderTest
 
     /// <summary>Exercises the bounded low-level ASCII, two-byte and three-byte kernels independently of native dispatch.</summary>
     [Fact]
-    public unsafe void LowLevelWidthsPreserveExactStoresAndLaneOrder()
+    public void LowLevelWidthsPreserveExactStoresAndLaneOrder()
     {
         foreach (char value in new[] { 'x', '\u07FF', '\u4E2D' })
         {
@@ -43,10 +43,8 @@ public class Latin1VectorTranscoderTest
                 byte[] expected = new byte[capacity];
                 byte[] guarded = Enumerable.Repeat((byte)0xCC, capacity + 32).ToArray();
                 var status = Utf8.FromUtf16(source, expected, out int expectedRead, out int expectedWritten, false, false);
-                fixed (char* input = source)
-                fixed (byte* output = guarded)
                 {
-                    var actual = StringSerializer.TranscodeToUtf8(ref *input, source.Length, ref output[16], capacity, out int consumed, out int written);
+                    var actual = StringSerializer.TranscodeToUtf8(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(source.AsSpan()), source.Length, ref System.Runtime.InteropServices.MemoryMarshal.GetReference(guarded.AsSpan(16)), capacity, out int consumed, out int written);
                     Assert.Equal(status, actual);
                     Assert.Equal(expectedRead, consumed);
                     Assert.Equal(expectedWritten, written);

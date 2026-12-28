@@ -11,7 +11,7 @@ namespace LuminPackUnitTest;
 
 /// <summary>Checks exact ranges, dispatch boundaries and managed storage for the public Marshal copier.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public unsafe class MarshalCopyBlockTest
+public class MarshalCopyBlockTest
 {
     /// <summary>Checks every short token length, the terminating zero and both sides of the exact output window.</summary>
     /// <param name="reserved">Whether the caller has already reserved the complete record.</param>
@@ -182,27 +182,27 @@ public unsafe class MarshalCopyBlockTest
     {
         if (!OperatingSystem.IsWindows())
             return;
-        nuint page = (nuint)Environment.SystemPageSize;
-        byte* pages = (byte*)AllocatePages(null, page * 3, 0x3000, 0x01);
+        int page = Environment.SystemPageSize;
+        nint pages = AllocatePages(0, (nuint)page * 3, 0x3000, 0x01);
         try
         {
-            Assert.True(pages != null);
-            Assert.True(ProtectPages(pages + page, page, 0x04, out _));
-            new Random(79231).NextBytes(new Span<byte>(pages + page, (int)page));
-            Assert.True(ProtectPages(pages + page, page, 0x02, out _));
-            for (int length = 0; length <= (int)page; length++)
+            Assert.True(pages != 0);
+            Assert.True(ProtectPages(pages + page, (nuint)page, 0x04, out _));
+            new Random(79231).NextBytes(MemoryMarshal.CreateSpan(ref LuminPackMarshal.RefAt<byte>(pages + page), page));
+            Assert.True(ProtectPages(pages + page, (nuint)page, 0x02, out _));
+            for (int length = 0; length <= page; length++)
             foreach (bool atEnd in new[] { false, true })
             {
-                byte* source = atEnd ? pages + page * 2 - length : pages + page;
-                var input = new ReadOnlySpan<byte>(source, length);
+                nint source = atEnd ? pages + page * 2 - length : pages + page;
+                var input = MemoryMarshal.CreateReadOnlySpan(ref LuminPackMarshal.RefAt<byte>(source), length);
                 Assert.Equal(LuminPack.Internal.XxHash3.Hash64Utf8(input.ToArray()), LuminPack.Internal.XxHash3.Hash64Utf8(input));
-                var chars = new ReadOnlySpan<char>(source, length / 2);
+                var chars = MemoryMarshal.Cast<byte, char>(input);
                 Assert.Equal(LuminPack.Internal.XxHash3.Hash64Utf8(MemoryMarshal.AsBytes(chars)), LuminPack.Internal.XxHash3.Hash64Utf16(chars));
             }
         }
         finally
         {
-            if (pages != null)
+            if (pages != 0)
                 ReleasePages(pages, 0, 0x8000);
         }
     }
@@ -227,22 +227,14 @@ public unsafe class MarshalCopyBlockTest
     [Fact]
     public void ShortCopiesPreserveExactRangesForEveryAlignment()
     {
-        byte* source = (byte*)NativeMemory.AlignedAlloc(512, 64);
-        byte* destination = (byte*)NativeMemory.AlignedAlloc(512, 64);
-        try
+        var source = AlignedBuffer(512);
+        var destination = AlignedBuffer(512);
+        new Random(732).NextBytes(source.Slice(0, 512));
+        for (int length = 0; length <= 257; length++)
+        for (int sourceOffset = 0; sourceOffset < 64; sourceOffset++)
+        for (int destinationOffset = 0; destinationOffset < 64; destinationOffset++)
         {
-            new Random(732).NextBytes(new Span<byte>(source, 512));
-            for (int length = 0; length <= 257; length++)
-            for (int sourceOffset = 0; sourceOffset < 64; sourceOffset++)
-            for (int destinationOffset = 0; destinationOffset < 64; destinationOffset++)
-            {
-                CheckCopy(destination + 64 + destinationOffset, source + sourceOffset, length);
-            }
-        }
-        finally
-        {
-            NativeMemory.AlignedFree(source);
-            NativeMemory.AlignedFree(destination);
+            CheckCopy(destination.Slice(48 + destinationOffset, length + 32), source.Slice(sourceOffset, length));
         }
     }
 
@@ -284,21 +276,13 @@ public unsafe class MarshalCopyBlockTest
     [InlineData(8388608)]
     public void BoundaryCopiesMatchSourceAndPreserveCanaries(int length)
     {
-        byte* source = (byte*)NativeMemory.AlignedAlloc((nuint)((length + 255) & ~63), 64);
-        byte* destination = (byte*)NativeMemory.AlignedAlloc((nuint)((length + 255) & ~63), 64);
-        try
+        var source = AlignedBuffer(length + 192);
+        var destination = AlignedBuffer(length + 192);
+        new Random(length).NextBytes(source.Slice(0, length + 64));
+        foreach (int sourceOffset in new[] { 0, 1, 15, 31, 63 })
+        foreach (int destinationOffset in new[] { 0, 1, 15, 31, 63 })
         {
-            new Random(length).NextBytes(new Span<byte>(source, length + 64));
-            foreach (int sourceOffset in new[] { 0, 1, 15, 31, 63 })
-            foreach (int destinationOffset in new[] { 0, 1, 15, 31, 63 })
-            {
-                CheckCopy(destination + 64 + destinationOffset, source + sourceOffset, length);
-            }
-        }
-        finally
-        {
-            NativeMemory.AlignedFree(source);
-            NativeMemory.AlignedFree(destination);
+            CheckCopy(destination.Slice(48 + destinationOffset, length + 32), source.Slice(sourceOffset, length));
         }
     }
 
@@ -313,22 +297,14 @@ public unsafe class MarshalCopyBlockTest
     [Fact]
     public void MediumCopiesPreserveExactRangesForEveryRemainder()
     {
-        byte* source = (byte*)NativeMemory.AlignedAlloc(2048, 64);
-        byte* destination = (byte*)NativeMemory.AlignedAlloc(2048, 64);
-        try
+        var source = AlignedBuffer(2048);
+        var destination = AlignedBuffer(2048);
+        new Random(431).NextBytes(source.Slice(0, 2048));
+        for (int length = 257; length <= 1280; length++)
+        foreach (int sourceOffset in new[] { 0, 1, 31, 63 })
+        for (int destinationOffset = 0; destinationOffset < 32; destinationOffset++)
         {
-            new Random(431).NextBytes(new Span<byte>(source, 2048));
-            for (int length = 257; length <= 1280; length++)
-            foreach (int sourceOffset in new[] { 0, 1, 31, 63 })
-            for (int destinationOffset = 0; destinationOffset < 32; destinationOffset++)
-            {
-                CheckCopy(destination + 64 + destinationOffset, source + sourceOffset, length);
-            }
-        }
-        finally
-        {
-            NativeMemory.AlignedFree(source);
-            NativeMemory.AlignedFree(destination);
+            CheckCopy(destination.Slice(48 + destinationOffset, length + 32), source.Slice(sourceOffset, length));
         }
     }
 
@@ -340,15 +316,15 @@ public unsafe class MarshalCopyBlockTest
             return;
 
         const int capacity = 2 * 1024 * 1024;
-        nuint page = (nuint)Environment.SystemPageSize;
-        byte* sourcePages = (byte*)AllocatePages(null, (nuint)capacity + 2 * page, 0x3000, 0x01);
-        byte* destinationPages = (byte*)AllocatePages(null, (nuint)capacity + 2 * page, 0x3000, 0x01);
+        int page = Environment.SystemPageSize;
+        nint sourcePages = AllocatePages(0, (nuint)capacity + 2 * (nuint)page, 0x3000, 0x01);
+        nint destinationPages = AllocatePages(0, (nuint)capacity + 2 * (nuint)page, 0x3000, 0x01);
         try
         {
-            Assert.True(sourcePages != null && destinationPages != null, "Unable to reserve guarded test pages.");
+            Assert.True(sourcePages != 0 && destinationPages != 0, "Unable to reserve guarded test pages.");
             Assert.True(ProtectPages(sourcePages + page, capacity, 0x04, out _));
             Assert.True(ProtectPages(destinationPages + page, capacity, 0x04, out _));
-            new Span<byte>(sourcePages + page, capacity).Fill(0x73);
+            MemoryMarshal.CreateSpan(ref LuminPackMarshal.RefAt<byte>(sourcePages + page), capacity).Fill(0x73);
             Assert.True(ProtectPages(sourcePages + page, capacity, 0x02, out _));
             RangeCopy publicReference = LuminPackMarshal.CopyBlockUnaligned;
 
@@ -356,26 +332,26 @@ public unsafe class MarshalCopyBlockTest
             foreach (bool sourceEnd in new[] { false, true })
             foreach (bool destinationEnd in new[] { false, true })
             {
-                byte* source = sourceEnd ? sourcePages + page + capacity - length : sourcePages + page;
-                byte* destination = destinationEnd ? destinationPages + page + capacity - length : destinationPages + page;
+                nint source = sourceEnd ? sourcePages + page + capacity - length : sourcePages + page;
+                nint destination = destinationEnd ? destinationPages + page + capacity - length : destinationPages + page;
                 CheckGuardedKernel(publicReference, destination, source, length);
 
                 // The payload must still end at the guard when the writer prepends its count.
-                byte* record = destinationEnd ? destination - sizeof(int) : destination;
-                var bytes = new Span<byte>(record, length + sizeof(int));
+                nint record = destinationEnd ? destination - sizeof(int) : destination;
+                var bytes = MemoryMarshal.CreateSpan(ref LuminPackMarshal.RefAt<byte>(record), length + sizeof(int));
                 bytes.Fill(0xA5);
-                var payload = new ReadOnlySpan<byte>(source, length);
-                ref byte end = ref LuminPackWriter.WriteReservedSpanInline<byte>(ref *record, false, payload);
-                Assert.Equal(bytes.Length, (int)Unsafe.ByteOffset(ref *record, ref end));
+                var payload = MemoryMarshal.CreateReadOnlySpan(ref LuminPackMarshal.RefAt<byte>(source), length);
+                ref byte end = ref LuminPackWriter.WriteReservedSpanInline<byte>(ref LuminPackMarshal.RefAt<byte>(record), false, payload);
+                Assert.Equal(bytes.Length, (int)Unsafe.ByteOffset(ref LuminPackMarshal.RefAt<byte>(record), ref end));
                 Assert.Equal(length, BitConverter.ToInt32(bytes));
                 Assert.True(bytes[sizeof(int)..].SequenceEqual(payload));
             }
         }
         finally
         {
-            if (sourcePages != null)
+            if (sourcePages != 0)
                 ReleasePages(sourcePages, 0, 0x8000);
-            if (destinationPages != null)
+            if (destinationPages != 0)
                 ReleasePages(destinationPages, 0, 0x8000);
         }
     }
@@ -385,19 +361,19 @@ public unsafe class MarshalCopyBlockTest
     public void CompactStringReadsStayInsideGuardedPages()
     {
         if (!OperatingSystem.IsWindows()) return;
-        nuint page = (nuint)Environment.SystemPageSize;
-        byte* pages = (byte*)AllocatePages(null, page * 3, 0x3000, 0x01);
+        int page = Environment.SystemPageSize;
+        nint pages = AllocatePages(0, (nuint)page * 3, 0x3000, 0x01);
         try
         {
-            Assert.True(pages != null, "Unable to reserve guarded test pages.");
-            Assert.True(ProtectPages(pages + page, page, 0x04, out _));
+            Assert.True(pages != 0, "Unable to reserve guarded test pages.");
+            Assert.True(ProtectPages(pages + page, (nuint)page, 0x04, out _));
             for (int length = 1; length <= 16; length++)
             for (int value = 0; value < 256; value++)
             foreach (bool atEnd in new[] { false, true })
             {
                 int width = sizeof(int) + length;
-                byte* record = atEnd ? pages + 2 * page - width : pages + page;
-                var input = new Span<byte>(record, width);
+                nint record = atEnd ? pages + 2 * page - width : pages + page;
+                var input = MemoryMarshal.CreateSpan(ref LuminPackMarshal.RefAt<byte>(record), width);
                 WireBytes.WriteInt32LittleEndian(input, (length << 1) | 1);
                 char[] chars = new char[length];
                 for (int i = 0; i < length; i++)
@@ -410,7 +386,7 @@ public unsafe class MarshalCopyBlockTest
         }
         finally
         {
-            if (pages != null) ReleasePages(pages, 0, 0x8000);
+            if (pages != 0) ReleasePages(pages, 0, 0x8000);
         }
     }
 
@@ -419,9 +395,9 @@ public unsafe class MarshalCopyBlockTest
     /// <param name="width">The complete readable width.</param>
     /// <param name="current">The immutable candidate, if any.</param>
     /// <returns>The decoded or reused string.</returns>
-    private static string? ReadGuardedCompactString(byte* record, int width, string? current)
+    private static string? ReadGuardedCompactString(nint record, int width, string? current)
     {
-        ReadOnlySpan<byte> input = new ReadOnlySpan<byte>(record, width);
+        ReadOnlySpan<byte> input = MemoryMarshal.CreateReadOnlySpan(ref LuminPackMarshal.RefAt<byte>(record), width);
         var reader = new global::LuminPack.Core.LuminPackReader(ref input);
         string? result = reader.Read<global::LuminPack.Option.LuminPackUtf16LengthOptions>(current);
         Assert.Equal(width, reader.Position);
@@ -484,11 +460,11 @@ public unsafe class MarshalCopyBlockTest
     /// <param name="destination">The writable exact range.</param>
     /// <param name="source">The read-only exact range.</param>
     /// <param name="length">The exact byte count.</param>
-    private static void CheckGuardedKernel(RangeCopy copy, byte* destination, byte* source, int length)
+    private static void CheckGuardedKernel(RangeCopy copy, nint destination, nint source, int length)
     {
-        new Span<byte>(destination, length).Fill(0xA5);
-        copy(ref *destination, ref *source, (uint)length);
-        Assert.True(new ReadOnlySpan<byte>(source, length).SequenceEqual(new ReadOnlySpan<byte>(destination, length)));
+        MemoryMarshal.CreateSpan(ref LuminPackMarshal.RefAt<byte>(destination), length).Fill(0xA5);
+        copy(ref LuminPackMarshal.RefAt<byte>(destination), ref LuminPackMarshal.RefAt<byte>(source), (uint)length);
+        Assert.True(MemoryMarshal.CreateReadOnlySpan(ref LuminPackMarshal.RefAt<byte>(source), length).SequenceEqual(MemoryMarshal.CreateReadOnlySpan(ref LuminPackMarshal.RefAt<byte>(destination), length)));
     }
 
     /// <summary>Reserves native pages with an explicit initial protection.</summary>
@@ -498,7 +474,7 @@ public unsafe class MarshalCopyBlockTest
     /// <param name="protection">The initial page protection.</param>
     /// <returns>The reserved base address, or zero on failure.</returns>
     [DllImport("kernel32.dll", EntryPoint = "VirtualAlloc", SetLastError = true)]
-    private static extern nint AllocatePages(void* address, nuint size, uint allocationType, uint protection);
+    private static extern nint AllocatePages(nint address, nuint size, uint allocationType, uint protection);
 
     /// <summary>Changes the protection of committed native pages.</summary>
     /// <param name="address">The first committed page.</param>
@@ -508,7 +484,7 @@ public unsafe class MarshalCopyBlockTest
     /// <returns>Whether the protection changed successfully.</returns>
     [DllImport("kernel32.dll", EntryPoint = "VirtualProtect", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ProtectPages(void* address, nuint size, uint protection, out uint previousProtection);
+    private static extern bool ProtectPages(nint address, nuint size, uint protection, out uint previousProtection);
 
     /// <summary>Releases a complete native page reservation.</summary>
     /// <param name="address">The reservation base address.</param>
@@ -517,20 +493,29 @@ public unsafe class MarshalCopyBlockTest
     /// <returns>Whether the reservation was released successfully.</returns>
     [DllImport("kernel32.dll", EntryPoint = "VirtualFree", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ReleasePages(void* address, nuint size, uint freeType);
+    private static extern bool ReleasePages(nint address, nuint size, uint freeType);
+
+    /// <summary>Creates a cache-line-aligned window over stationary managed storage.</summary>
+    /// <param name="length">The required window size.</param>
+    /// <returns>The aligned window.</returns>
+    private static Span<byte> AlignedBuffer(int length)
+    {
+        var buffer = GC.AllocateUninitializedArray<byte>(length + 63, pinned: true);
+        nint address = LuminPackMarshal.AddressOf(ref MemoryMarshal.GetArrayDataReference(buffer));
+        return buffer.AsSpan((int)(-address & 63), length);
+    }
 
     /// <summary>Checks a disjoint copy and sixteen untouched bytes on each side of its destination.</summary>
-    /// <param name="destination">The writable range with canary headroom.</param>
+    /// <param name="window">The writable range including both canaries.</param>
     /// <param name="source">The readable non-overlapping range.</param>
-    /// <param name="length">The exact byte count.</param>
-    private static void CheckCopy(byte* destination, byte* source, int length)
+    private static void CheckCopy(Span<byte> window, ReadOnlySpan<byte> source)
     {
-        new Span<byte>(destination - 16, length + 32).Fill(0xA5);
-        LuminPackMarshal.CopyBlockUnaligned(ref *destination, ref *source, (uint)length);
-        Assert.True(new ReadOnlySpan<byte>(source, length).SequenceEqual(new ReadOnlySpan<byte>(destination, length)));
-        bool canariesIntact = true;
-        for (int index = 1; index <= 16; index++)
-            canariesIntact &= destination[-index] == 0xA5 && destination[length + index - 1] == 0xA5;
-        Assert.True(canariesIntact);
+        window.Fill(0xA5);
+        var destination = window.Slice(16, source.Length);
+        LuminPackMarshal.CopyBlockUnaligned(ref MemoryMarshal.GetReference(destination),
+            ref MemoryMarshal.GetReference(source), (uint)source.Length);
+        Assert.True(source.SequenceEqual(destination));
+        Assert.False(window[..16].ContainsAnyExcept((byte)0xA5));
+        Assert.False(window[^16..].ContainsAnyExcept((byte)0xA5));
     }
 }

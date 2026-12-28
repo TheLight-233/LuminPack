@@ -308,7 +308,7 @@ public class FixedUnionCursorTest
 
     /// <summary>Publishes the pending fixed-case cursor before a manually registered formatter.</summary>
     [Fact]
-    public unsafe void RegisteredRuntimeCaseRetainsItsOriginalFormatter()
+    public void RegisteredRuntimeCaseRetainsItsOriginalFormatter()
     {
 #if LUMINPACK_NEXT_GENERATOR
         LuminPackSerializer.Register<CursorRoot, RegisteredCase>(42, WriteRegistered, ReadRegistered, WriteRegisteredJson, ReadRegisteredJson);

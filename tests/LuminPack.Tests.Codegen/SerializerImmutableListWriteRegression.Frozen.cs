@@ -71,7 +71,7 @@ internal static partial class SerializerImmutableListWriteRegression
         [assembly:LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
         public static class FrozenFixture {
         static FrozenFixture(){Register<LuminPackUtf8LengthOptions>();Register<LuminPackUtf16LengthOptions>();}
-        static unsafe void Register<P>()where P:struct,ILuminPackOptions=>LuminPackSerializer.Register<FrozenProbe,P>(FrozenProbe.Serialize,FrozenProbe.Deserialize,FrozenProbe.WriteJson<P>,FrozenProbe.ReadJson<P>);
+        static void Register<P>()where P:struct,ILuminPackOptions=>LuminPackSerializer.Register<FrozenProbe,P>(FrozenProbe.Serialize,FrozenProbe.Deserialize,FrozenProbe.WriteJson<P>,FrozenProbe.ReadJson<P>);
         static readonly LuminPack.Utility.LuminBufferWriter Output=new LuminPack.Utility.LuminBufferWriter(true);
         static byte[][][] Inputs;
         static FrozenDictionary<int,int> Value0;
@@ -96,7 +96,7 @@ internal static partial class SerializerImmutableListWriteRegression
         case 4:if(format==0)LuminPackSerializer.Serialize(Value4,Output);else if(format==1)LuminPackSerializer.SerializeJson<FrozenDictionary<long, long>, LuminPackUtf8LengthOptions>(Value4,Output);else LuminPackSerializer.SerializeJson<FrozenDictionary<long, long>, LuminPackUtf16LengthOptions>(Value4,Output);break;
         case 5:if(format==0)LuminPackSerializer.Serialize(Value5,Output);else if(format==1)LuminPackSerializer.SerializeJson<FrozenSet<long>, LuminPackUtf8LengthOptions>(Value5,Output);else LuminPackSerializer.SerializeJson<FrozenSet<long>, LuminPackUtf16LengthOptions>(Value5,Output);break;
         }}
-        public static unsafe object Read(int family,int format){var bytes=Inputs[family][format];fixed(byte* pinned=bytes){switch(family){
+        public static object Read(int family,int format){var bytes=Inputs[family][format];using (bytes.AsMemory().Pin()){switch(family){
         case 0:{FrozenDictionary<int,int> value=null;if(format==0)LuminPackSerializer.Deserialize(bytes,ref value);else if(format==1)LuminPackSerializer.DeserializeJson<FrozenDictionary<int, int>, LuminPackUtf8LengthOptions>(bytes,ref value);else LuminPackSerializer.DeserializeJson<FrozenDictionary<int, int>, LuminPackUtf16LengthOptions>(bytes,ref value);return value;}
         case 1:{FrozenSet<int> value=null;if(format==0)LuminPackSerializer.Deserialize(bytes,ref value);else if(format==1)LuminPackSerializer.DeserializeJson<FrozenSet<int>, LuminPackUtf8LengthOptions>(bytes,ref value);else LuminPackSerializer.DeserializeJson<FrozenSet<int>, LuminPackUtf16LengthOptions>(bytes,ref value);return value;}
         case 2:{FrozenDictionary<string,int> value=null;if(format==0)LuminPackSerializer.Deserialize(bytes,ref value);else if(format==1)LuminPackSerializer.DeserializeJson<FrozenDictionary<string, int>, LuminPackUtf8LengthOptions>(bytes,ref value);else LuminPackSerializer.DeserializeJson<FrozenDictionary<string, int>, LuminPackUtf16LengthOptions>(bytes,ref value);return value;}

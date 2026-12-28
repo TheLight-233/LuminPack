@@ -13,7 +13,7 @@ namespace LuminPackUnitTest;
 
 /// <summary>Checks platform-compatible UTF-8 fallback across bounded kernels and their BCL token consumers.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public sealed unsafe class PortableUtf8FallbackTest
+public sealed class PortableUtf8FallbackTest
 {
     /// <summary>Preserves host decoding, capacity exceptions, partial output and both destination guards.</summary>
     [Fact]
@@ -129,8 +129,8 @@ public sealed unsafe class PortableUtf8FallbackTest
             string text = Encoding.UTF8.GetString(content);
             byte[] first = new byte[text.Length * 6 + 32], second = new byte[first.Length];
             var state = new LuminPackWriterOptionalState();
-            fixed (byte* p = first)
-            fixed (byte* q = second)
+            using (first.AsMemory().Pin())
+            using (second.AsMemory().Pin())
             {
                 Span<byte> a = first, b = second;
                 var left = new LuminPackJsonWriter(ref a, state);
@@ -174,7 +174,7 @@ public sealed unsafe class PortableUtf8FallbackTest
     /// <param name="bytes">The JSON input.</param><param name="state">The reader state.</param><returns>The zone.</returns>
     private static TimeZoneInfo ReadTimeZone(byte[] bytes, LuminPackReaderOptionalState state)
     {
-        fixed (byte* p = bytes) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); return reader.ReadTimeZoneInfo<LuminPackUtf8LengthOptions>()!; }
+        using (bytes.AsMemory().Pin()) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); return reader.ReadTimeZoneInfo<LuminPackUtf8LengthOptions>()!; }
     }
 
     /// <summary>Supplies representative ASCII, Unicode, numeric and malformed text without JSON quote or escape bytes.</summary>
@@ -192,28 +192,28 @@ public sealed unsafe class PortableUtf8FallbackTest
     /// <param name="bytes">The JSON input.</param><param name="state">The reused reader state.</param><param name="value">The reused target.</param>
     private static void ReadBuilder(byte[] bytes, LuminPackReaderOptionalState state, ref StringBuilder? value)
     {
-        fixed (byte* p = bytes) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); reader.ReadStringBuilder<LuminPackUtf8LengthOptions>(ref value); }
+        using (bytes.AsMemory().Pin()) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); reader.ReadStringBuilder<LuminPackUtf8LengthOptions>(ref value); }
     }
 
     /// <summary>Reads a bounded character token from pinned input.</summary>
     /// <param name="bytes">The JSON input.</param><param name="state">The reader state.</param><returns>The character.</returns>
     private static char ReadCharacter(byte[] bytes, LuminPackReaderOptionalState state)
     {
-        fixed (byte* p = bytes) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); char value = default; reader.Read<LuminPackUtf8LengthOptions>(ref value); return value; }
+        using (bytes.AsMemory().Pin()) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); char value = default; reader.Read<LuminPackUtf8LengthOptions>(ref value); return value; }
     }
 
     /// <summary>Reads a version token from pinned input.</summary>
     /// <param name="bytes">The JSON input.</param><param name="state">The reader state.</param><returns>The version.</returns>
     private static Version? ReadVersion(byte[] bytes, LuminPackReaderOptionalState state)
     {
-        fixed (byte* p = bytes) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); return reader.ReadVersion<LuminPackUtf8LengthOptions>(); }
+        using (bytes.AsMemory().Pin()) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); return reader.ReadVersion<LuminPackUtf8LengthOptions>(); }
     }
 
     /// <summary>Reads an integer token from pinned input.</summary>
     /// <param name="bytes">The JSON input.</param><param name="state">The reader state.</param><returns>The integer.</returns>
     private static BigInteger ReadInteger(byte[] bytes, LuminPackReaderOptionalState state)
     {
-        fixed (byte* p = bytes) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); return reader.ReadBigInteger<LuminPackUtf8LengthOptions>(); }
+        using (bytes.AsMemory().Pin()) { ReadOnlySpan<byte> input = bytes; var reader = new LuminPackJsonReader(ref input, state); return reader.ReadBigInteger<LuminPackUtf8LengthOptions>(); }
     }
 
     /// <summary>Invokes an already bound private kernel without reflection allocations inside a sample.</summary>

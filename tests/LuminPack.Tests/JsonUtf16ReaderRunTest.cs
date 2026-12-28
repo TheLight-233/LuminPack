@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Runtime.CompilerServices;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -38,7 +39,7 @@ public sealed class JsonUtf16ReaderRunTest
             Assert.Equal(0, reader.ReadExistingStringRun<TestStrictUtf8Length>(slots));
             Assert.Equal(0, reader.ReadExistingStringRun<TestUtf16Length>(slots));
             int count = reader.ReadFreshStringRun<TestStrictUtf16Length>(slots.AsSpan(1, values.Length));
-            int expected = Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && IntPtr.Size == 8
+            int expected = Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8
                 ? stops.Count(offset => offset <= bytes) : 0;
             Assert.Equal(expected, count);
             Assert.Equal(count == 0 ? 2 : stops[count - 1], reader.Position);
@@ -72,7 +73,7 @@ public sealed class JsonUtf16ReaderRunTest
                 : reader.ReadExistingStringRun<LuminPackUtf16LengthOptions>(slots.AsSpan(1));
             if (count == 0)
             {
-                Assert.False(Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && IntPtr.Size == 8);
+                Assert.False(Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8);
                 Assert.True(before.MoveNext());
                 continue;
             }
@@ -134,7 +135,7 @@ public sealed class JsonUtf16ReaderRunTest
             int count = reader.ReadExistingStringRun<TestStrictUtf16Length>(slots.AsSpan(0, limit));
             if (count == 0)
             {
-                Assert.False(Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && IntPtr.Size == 8);
+                Assert.False(Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8);
                 continue;
             }
             Assert.Equal(Math.Min(5, limit), count);
@@ -171,7 +172,7 @@ public sealed class JsonUtf16ReaderRunTest
     [Fact]
     public void LiteralProbeDeclinesWithoutChangingReaderState()
     {
-        bool supported = Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && IntPtr.Size == 8;
+        bool supported = Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8;
         foreach (string tail in new[] { ",\"x\\n\"]", ",null]", ", \"next\"]", ",\"unclosed", ",\"bad\t\"]", " ,\"next\"]", "]" })
         {
             ReadOnlySpan<byte> input = Encoding.Unicode.GetBytes("[\"first\"" + tail);

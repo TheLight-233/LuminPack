@@ -174,7 +174,7 @@ internal static partial class SerializerJsonEnumerableWriteRegression
           int index=0;foreach(string document in Inputs(KIND))
           {
            var seed=new Dictionary<KEY,VALUE>{[SEEDKEY]=SEEDVALUE};MODEL target=reused?new MODEL{Map=FACTORY}:null;var prior=target;var priorMap=target?.Map;
-           byte[] input=(default(P).StringEncoding==LuminPackStringEncoding.UTF8?Encoding.UTF8:Encoding.Unicode).GetBytes("{\"Map\":"+document+",\"Tail\":123}");unsafe { fixed (byte* pinnedInput=input) { ReadOnlySpan<byte> span=new(pinnedInput,input.Length);
+           byte[] input=(default(P).StringEncoding==LuminPackStringEncoding.UTF8?Encoding.UTF8:Encoding.Unicode).GetBytes("{\"Map\":"+document+",\"Tail\":123}");{ using (input.AsMemory().Pin()) { ReadOnlySpan<byte> span=input.AsSpan(0, input.Length);
            var reader=new LuminPackJsonReader(ref span,new LuminPackReaderOptionalState());string error="ok";
            try{LuminPackSerializer.DeserializeJson<MODEL,P>(ref reader,ref target);}catch(Exception ex){error=ex.GetType().FullName+":"+(ex as ArgumentException)?.ParamName;}
            Transcript.AppendLine($"{typeof(P).Name},json,KIND,SHAPE,{reused},{index++},{State(ref reader,error)},{ReferenceEquals(prior,target)},{ReferenceEquals(priorMap,target?.Map)},{target?.Tail},{Snapshot(target?.Map)}");reader.OptionState.Reset(); } }

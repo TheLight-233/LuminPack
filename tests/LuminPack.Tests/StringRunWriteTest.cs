@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using LuminPack;
@@ -222,7 +223,7 @@ public sealed class StringRunWriteTest
     [Fact]
     public void ShortLatin1PairsKeepTheGapAndRejectWideInputBeforeWriting()
     {
-        if (!System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated || IntPtr.Size != 8)
+        if (!System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated || Unsafe.SizeOf<IntPtr>() != 8)
             return;
 
         const int gap = 5;

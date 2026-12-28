@@ -78,7 +78,7 @@ internal static partial class SerializerInterceptorRegression
                 private static void Read(ref LuminPackReader reader, ref Payload value) => LuminPackSerializer.Deserialize(ref reader, ref value);
                 public static void Main() { }
                 #if INTERCEPTED
-                private static unsafe void CheckState(StatePayload value, byte[] expected)
+                private static void CheckState(StatePayload value, byte[] expected)
                 {
                     using var output = new global::LuminPack.Utility.LuminBufferWriter(true);
                     var writer = new LuminPackWriter(output);
@@ -94,9 +94,9 @@ internal static partial class SerializerInterceptorRegression
                     var jsonWriter = new LuminPackJsonWriter(output);
                     LuminPackSerializer.SerializeJson<StatePayload, LuminPackUtf16LengthOptions>(ref jsonWriter, in value);
                     var bytes = jsonWriter.GetSpan().ToArray();
-                    fixed (byte* pointer = bytes)
+                    using (bytes.AsMemory().Pin())
                     {
-                        ReadOnlySpan<byte> input = new ReadOnlySpan<byte>(pointer, bytes.Length);
+                        ReadOnlySpan<byte> input = bytes.AsSpan(0, bytes.Length);
                         var jsonReader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
                         restored = null;
                         LuminPackSerializer.DeserializeJson<StatePayload, LuminPackUtf16LengthOptions>(ref jsonReader, ref restored);
@@ -109,7 +109,7 @@ internal static partial class SerializerInterceptorRegression
                     => LuminPackSerializer.Serialize_RetainedPayload(ref writer, in value);
                 #endif
                 #if !NO_REGISTER
-                public static unsafe void CheckFallback(Payload value, byte[] expected)
+                public static void CheckFallback(Payload value, byte[] expected)
                 {
                     ISink sink = new Sink();
                     bool missing = false;

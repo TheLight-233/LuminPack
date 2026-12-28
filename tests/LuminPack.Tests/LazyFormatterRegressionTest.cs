@@ -48,7 +48,7 @@ public class LazyFormatterRegressionTest
 
     /// <summary>Manual registration takes priority after the first generic lookup and leaves concrete roots unchanged.</summary>
     [Fact]
-    public unsafe void ManualRegistrationOverridesFallbackAndLeavesStaticEntriesUnchanged()
+    public void ManualRegistrationOverridesFallbackAndLeavesStaticEntriesUnchanged()
     {
         var value = new LazyOverridePayload { Value = 17 };
         byte[] direct = LuminPackSerializer.Serialize(value);

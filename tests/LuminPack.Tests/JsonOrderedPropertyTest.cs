@@ -402,14 +402,14 @@ public class JsonOrderedPropertyTest
     /// <param name="canonical">Whether to replay the original checked token operation after the known prefix.</param>
     /// <param name="adjacent">Whether to try the complete generated literal before the ordinary ordered lookup.</param>
     /// <returns>The matched flag, public reader state, value, scratch widths and exception observation.</returns>
-    private static unsafe string ObservePropertyWindow<TOptions>(byte[] data, int length, int prefixLength, bool comma, int kind, int offset, bool readNextToken, bool canonical, bool adjacent = false)
+    private static string ObservePropertyWindow<TOptions>(byte[] data, int length, int prefixLength, bool comma, int kind, int offset, bool readNextToken, bool canonical, bool adjacent = false)
         where TOptions : struct, ILuminPackOptions
     {
         byte[] backing = Enumerable.Repeat((byte)0xCC, data.Length + 34).ToArray();
         data.CopyTo(backing, 16 + offset);
-        fixed (byte* pinned = backing)
+        using (backing.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> window = new ReadOnlySpan<byte>(pinned + 16 + offset, length);
+            ReadOnlySpan<byte> window = backing.AsSpan(16 + offset, length);
             var reader = new LuminPackJsonReader(ref window, new LuminPackReaderOptionalState());
             reader.Depth = 1;
             reader.ObjectContainerBits = 1;
@@ -447,7 +447,7 @@ public class JsonOrderedPropertyTest
                     value += reader.Read<TOptions>() ? "|next token" : "|end of input";
             }
             catch (Exception exception) { failure = exception.GetType().FullName + ":" + exception.Message; }
-            Assert.Equal((byte)0xCC, pinned[0]);
+            Assert.Equal((byte)0xCC, backing.AsSpan().GetPinnableReference());
             Assert.True(backing.AsSpan(0, 16 + offset).IndexOfAnyExcept((byte)0xCC) < 0);
             Assert.True(backing.AsSpan(16 + offset, data.Length).SequenceEqual(data));
             Assert.True(backing.AsSpan(16 + offset + data.Length).IndexOfAnyExcept((byte)0xCC) < 0);

@@ -9,7 +9,7 @@ namespace LuminPackUnitTest;
 
 /// <summary>Checks private deep lookahead rentals preserve the original reader state.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public sealed unsafe class JsonDeepLookaheadTest
+public sealed class JsonDeepLookaheadTest
 {
     /// <summary>Checks warmed deep scans and exceptional cleanup at different original/temporary capacities.</summary>
     /// <param name="utf16">Whether the complete input contains UTF-16 code units.</param>
@@ -25,7 +25,7 @@ public sealed unsafe class JsonDeepLookaheadTest
                 new string(']', pair.Item2) + (pair.Item2 == 0 ? ",2" : "") +
                 (malformed ? "" : "]" + new string(']', pair.Item1));
             byte[] bytes = (utf16 ? Encoding.Unicode : Encoding.UTF8).GetBytes(text);
-            fixed (byte* pin = bytes)
+            using (bytes.AsMemory().Pin())
             {
                 ReadOnlySpan<byte> input = bytes;
                 var reader = new LuminPackJsonReader(ref input, null!);
@@ -195,7 +195,7 @@ public sealed unsafe class JsonDeepLookaheadTest
     {
         string text = new string('[', depth) + "1" + new string(']', depth);
         byte[] bytes = (utf16 ? Encoding.Unicode : Encoding.UTF8).GetBytes(text);
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes;
             long best = long.MaxValue;

@@ -201,12 +201,12 @@ public class GeneratedJsonLiteralTest
     /// <param name="length">The complete destination window length.</param>
     /// <param name="original">Whether to replay the original character writes.</param>
     /// <returns>The full backing storage, cursor, element state and exception type.</returns>
-    private static unsafe (byte[] Bytes, int Position, bool First, Type? Exception) WriteToken(string token, bool first, int offset, int length, bool original)
+    private static (byte[] Bytes, int Position, bool First, Type? Exception) WriteToken(string token, bool first, int offset, int length, bool original)
     {
         byte[] bytes = Enumerable.Repeat((byte)0xCC, length + offset + 32).ToArray();
-        fixed (byte* pinned = bytes)
+        using (bytes.AsMemory().Pin())
         {
-            Span<byte> span = new Span<byte>(pinned + 16 + offset, length);
+            Span<byte> span = bytes.AsSpan(16 + offset, length);
             var writer = new LuminPackJsonWriter(ref span, new LuminPackWriterOptionalState());
             writer.SetFirstElement(first);
             Type? exception = null;
@@ -222,7 +222,7 @@ public class GeneratedJsonLiteralTest
                 else writer.Write<LuminPackDefaultOptions>(token == "true");
             }
             catch (Exception failure) { exception = failure.GetType(); }
-            if (pinned[0] != 0xCC) throw new InvalidOperationException("The leading guard changed.");
+            if (bytes.AsSpan().GetPinnableReference() != 0xCC) throw new InvalidOperationException("The leading guard changed.");
             return (bytes, writer.Position, writer.IsFirstElement, exception);
         }
     }

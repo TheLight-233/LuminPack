@@ -244,11 +244,11 @@ public sealed class JsonIntegerArrayReadTest
     /// <param name="text">The complete integer array.</param>
     /// <param name="expected">The expected values.</param>
     /// <param name="primitive">Whether to use the optional integer and Boolean reader.</param>
-    private static unsafe void VerifyRun<TOptions, T>(Encoding encoding, string text, T[] expected, bool primitive = false)
+    private static void VerifyRun<TOptions, T>(Encoding encoding, string text, T[] expected, bool primitive = false)
         where TOptions : struct, ILuminPackOptions
     {
         byte[] data = [0xFF, .. encoding.GetBytes("[" + text + ",17]"), 0xFF];
-        fixed (byte* pin = data)
+        using (data.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = data.AsSpan(1, data.Length - 2);
             var reader = new LuminPackJsonReader(ref input, null);
@@ -343,9 +343,9 @@ public sealed class JsonIntegerArrayReadTest
     /// <typeparam name="T">The requested integer width or unsupported type.</typeparam>
     /// <param name="data">The document bytes.</param>
     /// <param name="primitive">Whether to use the optional integer and Boolean reader.</param>
-    private static unsafe void Decline<TOptions, T>(byte[] data, bool primitive = false) where TOptions : struct, ILuminPackOptions
+    private static void Decline<TOptions, T>(byte[] data, bool primitive = false) where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pin = data)
+        using (data.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = data;
             var reader = new LuminPackJsonReader(ref input, null);

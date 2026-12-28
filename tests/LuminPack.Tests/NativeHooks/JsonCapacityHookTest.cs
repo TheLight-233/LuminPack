@@ -58,7 +58,7 @@ public sealed unsafe class JsonCapacityHookTest : IDisposable
     /// <summary>Runs a pinned structural hint.</summary><param name="bytes">Input.</param><param name="utf16">Encoding.</param><returns>The result.</returns>
     private static int Hint(byte[] bytes, bool utf16)
     {
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes;
             var reader = new LuminPackJsonReader(ref input, null);

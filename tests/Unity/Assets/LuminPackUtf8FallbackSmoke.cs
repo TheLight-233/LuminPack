@@ -4,7 +4,7 @@ using LuminPack.Core;
 using LuminPack.Option;
 
 /// <summary>Checks platform UTF-8 replacement through public JSON operations on Mono and IL2CPP.</summary>
-public static unsafe class LuminPackUtf8FallbackSmoke
+public static class LuminPackUtf8FallbackSmoke
 {
     /// <summary>Compares reused builders, character failures and property names with the host decoder.</summary>
     public static void Verify()
@@ -35,7 +35,7 @@ public static unsafe class LuminPackUtf8FallbackSmoke
             char value = '!';
             try
             {
-                fixed (byte* pointer = json)
+                using (json.AsMemory().Pin())
                 {
                     ReadOnlySpan<byte> bytes = json;
                     var reader = new LuminPackJsonReader(ref bytes, state);
@@ -52,8 +52,8 @@ public static unsafe class LuminPackUtf8FallbackSmoke
 
             byte[] first = new byte[expected.Length * 6 + 32], second = new byte[first.Length];
             var writerState = new LuminPackWriterOptionalState();
-            fixed (byte* a = first)
-            fixed (byte* b = second)
+            using (first.AsMemory().Pin())
+            using (second.AsMemory().Pin())
             {
                 Span<byte> left = first, right = second;
                 var byteWriter = new LuminPackJsonWriter(ref left, writerState);
@@ -84,7 +84,7 @@ public static unsafe class LuminPackUtf8FallbackSmoke
             TimeZoneInfo previous = null;
             for (int i = 0; i < 2; i++)
             {
-                fixed (byte* pointer = json)
+                using (json.AsMemory().Pin())
                 {
                     ReadOnlySpan<byte> bytes = json;
                     var reader = new LuminPackJsonReader(ref bytes, state);
@@ -103,7 +103,7 @@ public static unsafe class LuminPackUtf8FallbackSmoke
     /// <param name="value">The fresh or reused builder.</param>
     private static void ReadBuilder(byte[] json, LuminPackReaderOptionalState state, ref StringBuilder value)
     {
-        fixed (byte* pointer = json)
+        using (json.AsMemory().Pin())
         {
             ReadOnlySpan<byte> bytes = json;
             var reader = new LuminPackJsonReader(ref bytes, state);

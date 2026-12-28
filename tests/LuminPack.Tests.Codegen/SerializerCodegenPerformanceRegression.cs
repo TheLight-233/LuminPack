@@ -599,11 +599,15 @@ internal static partial class SerializerCodegenPerformanceRegression
         var platform = references.Where(reference => !string.Equals(System.IO.Path.GetFileName(reference.Display), "LuminPack.Core.dll", StringComparison.OrdinalIgnoreCase));
         foreach (string cursor in new[] { "managed", "span", "pointer" })
         {
-            var compilation = cursor == "managed" ? CSharpCompilation.Create("ManagedCore", references: references) :
-                CSharpCompilation.Create("CompatibilityCore", new[] { CSharpSyntaxTree.ParseText(
-                    "namespace LuminPack.Core { public unsafe ref struct LuminPackWriter { public " +
-                    (cursor == "pointer" ? "byte*" : "global::System.Span<byte>") + " Cursor; } }", parse) }, platform,
-                    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            var compilation = cursor switch
+            {
+                "managed" => CSharpCompilation.Create("ManagedCore", references: references),
+                "pointer" => CSharpCompilation.Create("CompatibilityCore",
+                    references: FrameworkRuntimeMetadata.WithPointerCursor(references)),
+                _ => CSharpCompilation.Create("SpanCore", new[] { CSharpSyntaxTree.ParseText(
+                    "namespace LuminPack.Core { public ref struct LuminPackWriter { public global::System.Span<byte> Cursor; } }",
+                    parse) }, platform, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            };
             var rewrite = (CSharpSyntaxRewriter)Activator.CreateInstance(projection,
                 BindingFlags.Instance | BindingFlags.NonPublic, binder: null, [compilation, metadata], culture: null)!;
             var method = (MethodDeclarationSyntax)SyntaxFactory.ParseMemberDeclaration(

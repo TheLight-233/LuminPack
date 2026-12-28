@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -170,7 +171,7 @@ public class ReaderFixedBoundsPolicyTest
                 var window = bytes.AsSpan(1, length);
                 var writer = new LuminPackWriter(ref window, state);
                 bool hit = writer.TryWriteTrackedUtf16Version(1, id, schema, cache, 4);
-                Assert.Equal(IntPtr.Size == 8 && length >= 11, hit);
+                Assert.Equal(Unsafe.SizeOf<IntPtr>() == 8 && length >= 11, hit);
                 Assert.Equal(hit ? reference.Position : 0, writer.Position);
                 Assert.True(window[..writer.Position].SequenceEqual(expected[..writer.Position]));
                 Assert.Equal(0xAE, bytes[0]);
@@ -222,8 +223,8 @@ public class ReaderFixedBoundsPolicyTest
 #if NET8_0_OR_GREATER
         Span<byte> scratch = new byte[17];
         var sibling = new LuminPackWriter(ref scratch, writer.OptionState);
-        Assert.Equal(IntPtr.Size == 8, sibling.TryWriteTrackedUtf16Version(1, 127, retained.Schema, retained.Cache, 4));
-        if (IntPtr.Size == 8)
+        Assert.Equal(Unsafe.SizeOf<IntPtr>() == 8, sibling.TryWriteTrackedUtf16Version(1, 127, retained.Schema, retained.Cache, 4));
+        if (Unsafe.SizeOf<IntPtr>() == 8)
             Assert.True(scratch[..5].SequenceEqual(new byte[] { 1, 127, 251, 0x52, 7 }));
 #endif
         outsidePosition = writer.Position;
@@ -478,12 +479,12 @@ public class ReaderFixedBoundsPolicyTest
     [InlineData(int.MinValue)]
     [InlineData(5)]
     [InlineData(int.MaxValue)]
-    public unsafe void JsonAdvanceChecksInEveryBuild(int count)
+    public void JsonAdvanceChecksInEveryBuild(int count)
     {
         byte[] backing = new byte[4];
-        fixed (byte* pinned = backing)
+        using (backing.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> bytes = new(pinned, backing.Length);
+            ReadOnlySpan<byte> bytes = backing.AsSpan(0, backing.Length);
             var reader = new LuminPackJsonReader(ref bytes, new LuminPackReaderOptionalState());
             Exception? failure = null;
             try { reader.Advance(count); }

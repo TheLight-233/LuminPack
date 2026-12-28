@@ -409,12 +409,12 @@ LuminPackSerializer.Deserialize<Dictionary<string, long>, TOptions>(payload, ref
     /// <summary>Builds a literal duplicate-key record through the existing complete scalar/string kernels.</summary>
     /// <typeparam name="TOptions">The complete binary string profile.</typeparam>
     /// <returns>A two-entry dictionary record with duplicate keys.</returns>
-    private static unsafe byte[] DuplicateStringScalarPayload<TOptions>() where TOptions : struct, LuminPack.Option.ILuminPackOptions
+    private static byte[] DuplicateStringScalarPayload<TOptions>() where TOptions : struct, LuminPack.Option.ILuminPackOptions
     {
         byte[] storage = new byte[256];
-        fixed (byte* pinned = storage)
+        using (storage.AsMemory().Pin())
         {
-            Span<byte> output = new Span<byte>(pinned, storage.Length);
+            Span<byte> output = storage.AsSpan(0, storage.Length);
             var writer = new LuminPack.Core.LuminPackWriter(ref output);
             writer.Write(2);
             writer.Write<TOptions>("first"); writer.Write(71L);

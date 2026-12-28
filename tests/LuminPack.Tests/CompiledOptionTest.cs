@@ -187,7 +187,7 @@ public partial class CompiledOptionTest
 
         /// <summary>Registers the five closed static Custom operations.</summary>
         /// <returns>Whether initialization completed.</returns>
-        private static unsafe bool Initialize()
+        private static bool Initialize()
         {
             LuminPackSerializer.Register<OpaqueValue, TOptions>(OpaqueValue.WriteCompiled<TOptions>, OpaqueValue.ReadCompiled<TOptions>,
                 OpaqueValue.WriteJsonCompiled<TOptions>, OpaqueValue.ReadJsonCompiled<TOptions>);

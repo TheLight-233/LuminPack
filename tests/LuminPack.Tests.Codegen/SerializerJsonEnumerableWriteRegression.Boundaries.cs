@@ -21,12 +21,12 @@ internal static partial class SerializerJsonEnumerableWriteRegression
                     }
                 }
             }
-            private static unsafe string FixedState<TProfile>(int capacity,bool wide,bool generated) where TProfile : struct, ILuminPackOptions
+            private static string FixedState<TProfile>(int capacity,bool wide,bool generated) where TProfile : struct, ILuminPackOptions
             {
                 byte[] storage = Enumerable.Repeat((byte)0xA5,capacity+16).ToArray();
-                fixed (byte* address = storage)
+                using (storage.AsMemory().Pin())
                 {
-                    var span = new Span<byte>(address,capacity); var writer = new LuminPackJsonWriter(ref span,new LuminPackWriterOptionalState());
+                    var span = storage.AsSpan(0, capacity); var writer = new LuminPackJsonWriter(ref span,new LuminPackWriterOptionalState());
                     string error = "success";
                     try { WriteBoundary<TProfile>(ref writer,wide,generated,4); }
                     catch (Exception failure) { error = failure.GetType().FullName + ":" + (failure as ArgumentException)?.ParamName; }

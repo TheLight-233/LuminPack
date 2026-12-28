@@ -1,12 +1,13 @@
 #if UNITY_EDITOR
 #nullable enable
 using System;
+using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Unity;
 using UnityEngine;
 using Unity.Profiling;
 
-public static unsafe partial class UnityObjectContract
+public static partial class UnityObjectContract
 {
     /// <summary>Checks allocation-free stack paths and observes pooled paths across their capacity boundary.</summary>
     private static void CheckAllocationProfiles()
@@ -20,7 +21,7 @@ public static unsafe partial class UnityObjectContract
             for (int index = 0; index < count; index++)
                 keys[index] = new Keyframe(index, index * 0.25f, -2, 3, 0.125f, 0.875f);
             CheckAllocation<AnimationCurve>(new AnimationCurve(keys), new AnimationCurve(),
-                &LuminUnity.Write, &LuminUnity.Read, &LuminUnity.Size, &CreateCurve, count, true);
+                LuminUnity.Write, LuminUnity.Read, LuminUnity.Size, CreateCurve, count, true);
         }
         foreach (int count in new[] { 2, 4, 8 })
         {
@@ -34,11 +35,11 @@ public static unsafe partial class UnityObjectContract
             }
             var gradient = new Gradient();
             gradient.SetKeys(colors, alphas);
-            CheckAllocation<Gradient>(gradient, new Gradient(), &LuminUnity.Write, &LuminUnity.Read,
-                &LuminUnity.Size, &CreateGradient, count, false);
+            CheckAllocation<Gradient>(gradient, new Gradient(), LuminUnity.Write, LuminUnity.Read,
+                LuminUnity.Size, CreateGradient, count, false);
         }
         CheckAllocation<RectOffset>(new RectOffset(-1, 2, 3, -4), new RectOffset(),
-            &LuminUnity.Write, &LuminUnity.Read, &LuminUnity.Size, &CreateOffset, 4, true);
+            LuminUnity.Write, LuminUnity.Read, LuminUnity.Size, CreateOffset, 4, true);
     }
 
     /// <summary>Measures native-owner reads against necessary wrapper construction after warming the selected scratch path.</summary>
@@ -52,19 +53,19 @@ public static unsafe partial class UnityObjectContract
     /// <param name="count">The fixture key count for diagnostics.</param>
     /// <param name="sizeWithoutScratch">Whether older Unity also offers a direct count query.</param>
     private static void CheckAllocation<T>(T source, T target,
-        delegate*<ref LuminPackWriter, in T?, void> write,
-        delegate*<ref LuminPackReader, ref T?, void> read,
-        delegate*<ref LuminPackEvaluator, in T?, void> size,
-        delegate*<T> create, int count, bool sizeWithoutScratch) where T : class
+        LuminPackWriteDelegate<T?> write,
+        LuminPackReadDelegate<T?> read,
+        Measure<T> size,
+        Func<T> create, int count, bool sizeWithoutScratch) where T : class
     {
         byte[] record = Encode(source, write);
         byte[] output = new byte[record.Length];
         T? reused = target;
-        fixed (byte* data = record)
-        fixed (byte* destination = output)
+        using (record.AsMemory().Pin())
+        using (output.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> input = new ReadOnlySpan<byte>(data, record.Length);
-            Span<byte> targetBytes = new Span<byte>(destination, output.Length);
+            ReadOnlySpan<byte> input = record.AsSpan(0, record.Length);
+            Span<byte> targetBytes = output.AsSpan(0, output.Length);
             for (int iteration = 0; iteration < 64; iteration++)
             {
                 var reader = new LuminPackReader(ref input);

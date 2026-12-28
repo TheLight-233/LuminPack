@@ -135,7 +135,6 @@ internal static partial class SerializerImmutableListWriteRegression
             private static void Register<TProfile>() where TProfile : struct, ILuminPackOptions
             {
                 if (!registered.Add(typeof(TProfile))) return;
-                unsafe
                 {
                     LuminPackSerializer.Register<SortedMutationKey, TProfile>(SortedMutationKey.Serialize, SortedMutationKey.Deserialize, SortedMutationKey.SerializeJson, SortedMutationKey.DeserializeJson);
                     LuminPackSerializer.Register<SortedMutationValue, TProfile>(SortedMutationValue.Serialize, SortedMutationValue.Deserialize, SortedMutationValue.SerializeJson, SortedMutationValue.DeserializeJson);

@@ -119,7 +119,7 @@ internal static partial class SerializerImmutableListWriteRegression
                 for(int sample=0;sample<3;sample++){long before=GC.GetAllocatedBytesForCurrentThread();for(int i=0;i<64;i++)action();best=Math.Min(best,GC.GetAllocatedBytesForCurrentThread()-before);}
                 return best;
             }
-            private static unsafe void Check<P>(StringBuilder evidence)where P:struct,ILuminPackOptions
+            private static void Check<P>(StringBuilder evidence)where P:struct,ILuminPackOptions
             {
                 LuminPackSerializer.Register<ConcurrentItem,P>(ConcurrentItem.Serialize,ConcurrentItem.Deserialize,ConcurrentItem.WriteJson<P>,ConcurrentItem.ReadJson<P>);
                 using var output=new LuminPack.Utility.LuminBufferWriter(true);

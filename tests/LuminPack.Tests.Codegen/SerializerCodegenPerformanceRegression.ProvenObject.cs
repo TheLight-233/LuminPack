@@ -255,7 +255,7 @@ internal static partial class SerializerCodegenPerformanceRegression
                 ObjectProfile<OtherProfile>();
                 return Cases + ":" + Convert.ToHexString(SHA256.HashData(Summary.ToArray()));
             }
-            private static unsafe void Profile<P>() where P : struct, ILuminPackOptions
+            private static void Profile<P>() where P : struct, ILuminPackOptions
             {
                 foreach (int count in new[] { 0, 1, 2, 8, 33, 128 })
                 foreach (int length in new[] { 0, 1, 3, 8, 17, 64, 257, 4097 })
@@ -293,9 +293,9 @@ internal static partial class SerializerCodegenPerformanceRegression
                             byte[] storage = Enumerable.Repeat((byte)0xCC, bound + 64).ToArray();
                             string error = "none";
                             int cursor;
-                            fixed (byte* pinned = storage)
+                            using (storage.AsMemory().Pin())
                             {
-                                Span<byte> window = new(pinned, width);
+                                Span<byte> window = storage.AsSpan(0, width);
                                 var state = new LuminPackWriter(ref window);
                                 try { LuminPackSerializer.Serialize<Leaf[], P>(ref state, in source); }
                                 catch (Exception exception) { error = exception.GetType().FullName; }
@@ -308,7 +308,7 @@ internal static partial class SerializerCodegenPerformanceRegression
                     if (typeof(P) == typeof(OtherProfile) && count > 0 && OtherProfile.Gets == 0) throw new Exception("The custom codec did not observe the record.");
                 }
             }
-            private static unsafe void ObjectProfile<P>() where P : struct, ILuminPackOptions
+            private static void ObjectProfile<P>() where P : struct, ILuminPackOptions
             {
                 foreach (int length in new[] { 0, 1, 8, 64, 4097 })
                 foreach (bool present in new[] { false, true })
@@ -335,9 +335,9 @@ internal static partial class SerializerCodegenPerformanceRegression
                     {
                         byte[] storage = Enumerable.Repeat((byte)0xCC, length * 2 + 200).ToArray();
                         string error = "none"; int cursor;
-                        fixed (byte* pointer = storage)
+                        using (storage.AsMemory().Pin())
                         {
-                            Span<byte> window = new(pointer, width);
+                            Span<byte> window = storage.AsSpan(0, width);
                             var state = new LuminPackWriter(ref window);
                             try { LuminPackSerializer.Serialize<Parent, P>(ref state, in source); }
                             catch (Exception exception) { error = exception.GetType().FullName; }

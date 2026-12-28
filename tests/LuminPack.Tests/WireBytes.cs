@@ -17,7 +17,7 @@ internal static class WireBytes
     /// <param name="destination">The bytes beginning at the scalar.</param>
     /// <param name="value">The value to encode.</param>
     internal static void Write<T>(Span<byte> destination, T value) where T : unmanaged =>
-        LuminPackWriter.Write(ref destination[..Unsafe.SizeOf<T>()][0], in value);
+        LuminPackWriter.Write(ref MemoryMarshal.GetReference(destination[..Unsafe.SizeOf<T>()]), in value);
 
     /// <summary>Encodes a signed 16-bit fixture value independently of the serializer.</summary>
     /// <param name="destination">The bytes beginning at the scalar.</param>

@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Core;
@@ -24,7 +25,7 @@ public sealed class MatchedStringWindowTest
                 var span = bytes.AsSpan(0, cut);
                 var reader = new LuminPackReader(ref span);
                 bool matched = reader.TryReadMatchedStringWindow<LuminPackUtf16LengthOptions>(text, 4, 8, 1);
-                Assert.Equal(cut == bytes.Length && IntPtr.Size == 8 &&
+                Assert.Equal(cut == bytes.Length && Unsafe.SizeOf<IntPtr>() == 8 &&
                     System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated, matched);
                 Assert.Equal(matched ? bytes.Length : 0, reader.Position);
             }
@@ -54,7 +55,7 @@ public sealed class MatchedStringWindowTest
     [Fact]
     public void ReplacementRequiresTheWholeWindow()
     {
-        bool supported = IntPtr.Size == 8 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated;
+        bool supported = Unsafe.SizeOf<IntPtr>() == 8 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated;
         for (int length = 4; length <= 32; length++)
         {
             foreach (char code in new[] { 'é', '\u4E2D' })
@@ -158,7 +159,7 @@ public sealed class MatchedStringWindowTest
     [Fact]
     public void PairWindowConsumesOnlyACompleteRecord()
     {
-        bool supported = IntPtr.Size == 8 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated;
+        bool supported = Unsafe.SizeOf<IntPtr>() == 8 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated;
         foreach (char code in new[] { 'é', '\u4E2D' })
         for (int length = -1; length <= 32; length++)
         {

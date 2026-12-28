@@ -6,7 +6,7 @@
     <LangVersion>13</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <DefineConstants Condition="'$(LuminPackGenerator)' == 'Next' Or '$(LuminPackPackageVersion)' != ''">$(DefineConstants);LUMINPACK_NEXT_WIRE</DefineConstants>
     <PublishTrimmed Condition="'$(LuminPackPublish)' == 'trim' Or '$(LuminPackPublish)' == 'aot'">true</PublishTrimmed>
     <PublishAot Condition="'$(LuminPackPublish)' == 'aot'">true</PublishAot>

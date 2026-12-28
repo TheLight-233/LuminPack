@@ -225,7 +225,6 @@ internal static class BinaryUnionSafetyTest
     /// <summary>Verifies registered unlisted member round trips.</summary>
     private static void RegisteredUnlistedMemberRoundTrips()
     {
-        unsafe
         {
 #if LUMINPACK_NEXT_GENERATOR
             LuminPackSerializer.Register<IFastInterfaceUnion, RegisteredInterfaceUnionMember>(100,

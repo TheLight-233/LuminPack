@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using LuminPack.Cryptography;
 using Xunit;
@@ -42,18 +44,17 @@ namespace LuminPackUnitTest
                 "d2826446079faa0914c2d705d98b02a2" +
                 "b5129cd1de164eb9cbd083e8a2503c4e";
 
-            unsafe
             {
-                uint* state = stackalloc uint[16];
-                byte* block = stackalloc byte[64];
-                fixed (byte* k = key)
-                fixed (byte* n = nonce)
+                Span<uint> state = stackalloc uint[16];
+                Span<byte> block = stackalloc byte[64];
                 {
-                    LuminPack.Cryptography.ChaCha20.Initialize(ref *state, ref *k, key.Length, ref *n, nonce.Length, 1u);
-                    ChaCha20.Block(ref *state, ref *block);
+                    ChaCha20.Initialize(ref MemoryMarshal.GetReference(state),
+                        ref MemoryMarshal.GetArrayDataReference(key), key.Length,
+                        ref MemoryMarshal.GetArrayDataReference(nonce), nonce.Length, 1u);
+                    ChaCha20.Block(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(block));
                 }
                 var actual = new byte[64];
-                System.Runtime.InteropServices.Marshal.Copy((IntPtr)block, actual, 0, 64);
+                block.CopyTo(actual);
                 Assert.Equal(FromHex(expectedHex), actual);
             }
         }
@@ -217,104 +218,98 @@ namespace LuminPackUnitTest
 
         /// <summary>Verifies block2 matches two sequential blocks.</summary>
         [Fact]
-        public unsafe void Block2_Matches_TwoSequentialBlocks()
+        public void Block2_Matches_TwoSequentialBlocks()
         {
             // Block2(c) must equal Block(c) followed by Block(c+1), covering counter wrap.
             byte[] key = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
             byte[] nonce = FromHex("000000090000004a00000000");
             uint[] counters = { 0u, 1u, 0xFFFFFFFEu, 0xFFFFFFFFu };
 
-            fixed (byte* k = key)
-            fixed (byte* n = nonce)
+            Span<uint> state = stackalloc uint[16];
+            Span<byte> block1 = stackalloc byte[64];
+            Span<byte> block2 = stackalloc byte[64];
+            Span<byte> pair = stackalloc byte[128];
+            foreach (uint c in counters)
             {
-                foreach (uint c in counters)
-                {
-                    uint* state = stackalloc uint[16];
-                    byte* block1 = stackalloc byte[64];
-                    byte* block2 = stackalloc byte[64];
-                    byte* pair = stackalloc byte[128];
+                ChaCha20.Initialize(ref MemoryMarshal.GetReference(state),
+                    ref MemoryMarshal.GetArrayDataReference(key), key.Length,
+                    ref MemoryMarshal.GetArrayDataReference(nonce), nonce.Length, c);
+                ChaCha20.Block(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(block1));        // counter c
+                ChaCha20.Block2(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(pair));         // counters c, c+1 (state untouched)
 
-                    ChaCha20.Initialize(ref *state, ref *k, key.Length, ref *n, nonce.Length, c);
-                    ChaCha20.Block(ref *state, ref *block1);        // counter c
-                    ChaCha20.Block2(ref *state, ref *pair);         // counters c, c+1 (state untouched)
+                Unsafe.Add(ref MemoryMarshal.GetReference(state), 12) = c + 1u;
+                ChaCha20.Block(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(block2));        // counter c+1
 
-                    state[12] = c + 1u;
-                    ChaCha20.Block(ref *state, ref *block2);        // counter c+1
+                var first = new byte[64];
+                var second = new byte[64];
+                var firstPair = new byte[64];
+                var secondPair = new byte[64];
+                block1.CopyTo(first);
+                block2.CopyTo(second);
+                pair.Slice(0, 64).CopyTo(firstPair);
+                pair.Slice(64).CopyTo(secondPair);
 
-                    var first = new byte[64];
-                    var second = new byte[64];
-                    var firstPair = new byte[64];
-                    var secondPair = new byte[64];
-                    System.Runtime.InteropServices.Marshal.Copy((IntPtr)block1, first, 0, 64);
-                    System.Runtime.InteropServices.Marshal.Copy((IntPtr)block2, second, 0, 64);
-                    System.Runtime.InteropServices.Marshal.Copy((IntPtr)pair, firstPair, 0, 64);
-                    System.Runtime.InteropServices.Marshal.Copy((IntPtr)(pair + 64), secondPair, 0, 64);
-
-                    Assert.Equal(first, firstPair);
-                    Assert.Equal(second, secondPair);
-                }
+                Assert.Equal(first, firstPair);
+                Assert.Equal(second, secondPair);
             }
         }
 
         /// <summary>Verifies block4 matches four sequential blocks.</summary>
         [Fact]
-        public unsafe void Block4_Matches_FourSequentialBlocks()
+        public void Block4_Matches_FourSequentialBlocks()
         {
             // Block4(c) must equal Block(c..c+3), covering counter wrap.
             byte[] key = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
             byte[] nonce = FromHex("000000090000004a00000000");
             uint[] counters = { 0u, 1u, 0xFFFFFFFDu, 0xFFFFFFFEu };
 
-            fixed (byte* k = key)
-            fixed (byte* n = nonce)
+            Span<uint> state = stackalloc uint[16];
+            Span<byte> quad = stackalloc byte[256];
+            Span<byte> single = stackalloc byte[64];
+            foreach (uint c in counters)
             {
-                foreach (uint c in counters)
+                ChaCha20.Initialize(ref MemoryMarshal.GetReference(state),
+                    ref MemoryMarshal.GetArrayDataReference(key), key.Length,
+                    ref MemoryMarshal.GetArrayDataReference(nonce), nonce.Length, c);
+                ChaCha20.Block4(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(quad));         // counters c..c+3 (state untouched)
+
+                for (int b = 0; b < 4; b++)
                 {
-                    uint* state = stackalloc uint[16];
-                    byte* quad = stackalloc byte[256];
-                    byte* single = stackalloc byte[64];
+                    Unsafe.Add(ref MemoryMarshal.GetReference(state), 12) = c + (uint)b;
+                    ChaCha20.Block(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(single));    // counter c+b
 
-                    ChaCha20.Initialize(ref *state, ref *k, key.Length, ref *n, nonce.Length, c);
-                    ChaCha20.Block4(ref *state, ref *quad);         // counters c..c+3 (state untouched)
-
-                    for (int b = 0; b < 4; b++)
-                    {
-                        state[12] = c + (uint)b;
-                        ChaCha20.Block(ref *state, ref *single);    // counter c+b
-
-                        var expected = new byte[64];
-                        var actual = new byte[64];
-                        System.Runtime.InteropServices.Marshal.Copy((IntPtr)single, expected, 0, 64);
-                        System.Runtime.InteropServices.Marshal.Copy((IntPtr)(quad + b * 64), actual, 0, 64);
-                        Assert.Equal(expected, actual);
-                    }
+                    var expected = new byte[64];
+                    var actual = new byte[64];
+                    single.CopyTo(expected);
+                    quad.Slice(b * 64, 64).CopyTo(actual);
+                    Assert.Equal(expected, actual);
                 }
             }
         }
 
         /// <summary>Verifies simd matches scalar.</summary>
         [Fact]
-        public unsafe void Simd_Matches_Scalar()
+        public void Simd_Matches_Scalar()
         {
             // Dispatched Block (SSE2/AVX2) must be byte-identical to the scalar implementation.
             byte[] key = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
             byte[] nonce = FromHex("000000090000004a00000000");
 
-            fixed (byte* k = key)
-            fixed (byte* n = nonce)
             {
-                uint* state = stackalloc uint[16];
-                byte* simd = stackalloc byte[64];
-                byte* scalar = stackalloc byte[64];
+                Span<uint> state = stackalloc uint[16];
+                Span<byte> simd = stackalloc byte[64];
+                Span<byte> scalar = stackalloc byte[64];
 
-                ChaCha20.Initialize(ref *state, ref *k, key.Length, ref *n, nonce.Length, 1u);
-                ChaCha20.Block(ref *state, ref *simd);          // dispatched to SSE2/AVX2 path
-                ChaCha20.BlockScalar(ref *state, ref *scalar);
+                ChaCha20.Initialize(ref MemoryMarshal.GetReference(state),
+                    ref MemoryMarshal.GetArrayDataReference(key), key.Length,
+                    ref MemoryMarshal.GetArrayDataReference(nonce), nonce.Length, 1u);
+                ChaCha20.Block(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(simd));          // dispatched to SSE2/AVX2 path
+                ChaCha20.BlockScalar(ref MemoryMarshal.GetReference(state), ref MemoryMarshal.GetReference(scalar));
 
                 var a = new byte[64];
                 var b = new byte[64];
-                System.Runtime.InteropServices.Marshal.Copy((IntPtr)simd, a, 0, 64);
-                System.Runtime.InteropServices.Marshal.Copy((IntPtr)scalar, b, 0, 64);
+                simd.CopyTo(a);
+                scalar.CopyTo(b);
                 Assert.Equal(a, b);
             }
         }

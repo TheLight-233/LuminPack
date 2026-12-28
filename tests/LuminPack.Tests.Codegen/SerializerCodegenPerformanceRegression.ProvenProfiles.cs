@@ -315,12 +315,12 @@ internal static partial class SerializerCodegenPerformanceRegression
                 }
                 return "Passed shadowed profile bytes, getter counts, checked record bounds and failed cursor/prefix observations.";
             }
-            private static unsafe string Record<P>(Payload source,bool array,int width) where P:struct,ILuminPackOptions
+            private static string Record<P>(Payload source,bool array,int width) where P:struct,ILuminPackOptions
             {
                 Observer.Gets=0;byte[] storage=Enumerable.Repeat((byte)0xCC,4096).ToArray();string error="none";int cursor;
-                fixed(byte* pointer=storage)
+                using (storage.AsMemory().Pin())
                 {
-                    Span<byte> span=new(pointer,width);var writer=new LuminPackWriter(ref span);
+                    Span<byte> span=storage.AsSpan(0, width);var writer=new LuminPackWriter(ref span);
                     try
                     {
                         if(array){Payload[] values=[source];LuminPackSerializer.Serialize<Payload[], P>(ref writer,in values);}

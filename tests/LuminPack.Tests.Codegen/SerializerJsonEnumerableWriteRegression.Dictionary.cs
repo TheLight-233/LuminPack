@@ -216,12 +216,12 @@ internal static partial class SerializerJsonEnumerableWriteRegression
            for(int shape=0;shape<14;shape++)foreach(int initial in new[]{1,14,26,35,64})for(int fail=0;fail<=5;fail++)Stream<P>(shape,wide,nested,initial,fail);
           }
          }
-         static unsafe void Fixed<P>(int shape,bool wide,bool nested,int capacity)where P:struct,ILuminPackOptions
+         static void Fixed<P>(int shape,bool wide,bool nested,int capacity)where P:struct,ILuminPackOptions
          {
           byte[] storage=Enumerable.Repeat((byte)0xCC,capacity+16).ToArray();string error="ok";
-          fixed(byte* pointer=storage)
+          using (storage.AsMemory().Pin())
           {
-           Span<byte> span=new(pointer,capacity);var w=new LuminPackJsonWriter(ref span,new LuminPackWriterOptionalState());
+           Span<byte> span=storage.AsSpan(0, capacity);var w=new LuminPackJsonWriter(ref span,new LuminPackWriterOptionalState());
            try{Write<P>(ref w,shape,wide,nested,4);}catch(Exception ex){error=ex.GetType().FullName+":"+(ex as ArgumentException)?.ParamName;}
            if(storage.AsSpan(capacity).ContainsAnyExcept((byte)0xCC))throw new Exception("Escaped validated storage");
            Transcript.AppendLine($"{typeof(P).Name},fixed,{shape},{wide},{nested},{capacity},{State(ref w,error)},{Convert.ToBase64String(storage)}");

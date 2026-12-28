@@ -8,7 +8,7 @@ namespace LuminPackUnitTest;
 
 /// <summary>Checks integer digit boundaries and fused UTF-16 output against scalar operations.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public sealed unsafe class JsonIntegerUtf16WriteTest
+public sealed class JsonIntegerUtf16WriteTest
 {
     /// <summary>Checks the complete quad path and shorter checked spans around every decimal boundary.</summary>
     [Fact]
@@ -164,7 +164,7 @@ public sealed unsafe class JsonIntegerUtf16WriteTest
     private static string Execute(int operation, int length, bool first, bool fused)
     {
         byte[] bytes = new byte[length];
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             Span<byte> span = bytes;
             var writer = new LuminPackJsonWriter(ref span, null!);

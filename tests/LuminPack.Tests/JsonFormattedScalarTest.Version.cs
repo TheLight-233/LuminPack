@@ -162,11 +162,11 @@ public partial class JsonFormattedScalarTest
     /// <param name="input">The UTF-8 document.</param>
     /// <param name="state">The reusable reader state.</param>
     /// <returns>The newly parsed result.</returns>
-    private static unsafe Version? ReadVersionDirect(byte[] input, LuminPackReaderOptionalState state)
+    private static Version? ReadVersionDirect(byte[] input, LuminPackReaderOptionalState state)
     {
-        fixed (byte* pointer = input)
+        using (input.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> data = new ReadOnlySpan<byte>(pointer, input.Length);
+            ReadOnlySpan<byte> data = input.AsSpan(0, input.Length);
             var reader = new LuminPackJsonReader(ref data, state);
             return reader.ReadVersion<LuminPackUtf8LengthOptions>();
         }

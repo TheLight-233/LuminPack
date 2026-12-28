@@ -687,7 +687,7 @@ public class JsonReaderDifferentialTest
     /// <param name="consume">Whether to complete a selected scalar through its full original parser.</param>
     /// <param name="canonical">Whether to prepend whitespace and normalize its consumed cursor width.</param>
     /// <returns>The token, cursor, grammar, depth, container, scratch, value and failure observation.</returns>
-    private static unsafe string ObserveTokenWindow<TOptions>(byte[] data, int length, string context, int offset, bool consume, bool canonical)
+    private static string ObserveTokenWindow<TOptions>(byte[] data, int length, string context, int offset, bool consume, bool canonical)
         where TOptions : struct, ILuminPackOptions
     {
         bool utf8 = default(TOptions).StringEncoding == LuminPackStringEncoding.UTF8;
@@ -700,9 +700,9 @@ public class JsonReaderDifferentialTest
         }
         data.CopyTo(backing, 16 + offset + prefix);
         byte[] original = (byte[])backing.Clone();
-        fixed (byte* pinned = backing)
+        using (backing.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> window = new ReadOnlySpan<byte>(pinned + 16 + offset, length + prefix);
+            ReadOnlySpan<byte> window = backing.AsSpan(16 + offset, length + prefix);
             var reader = new LuminPackJsonReader(ref window, new LuminPackReaderOptionalState());
             reader.Depth = context == "root" ? 0 : 1;
             reader.ObjectContainerBits = context == "object" ? 1UL : 0UL;

@@ -192,12 +192,12 @@ public sealed class SortedReuseConstructionTest
     /// <typeparam name="TOptions">The complete binary profile.</typeparam>
     /// <param name="payload">The complete or truncated record.</param>
     /// <param name="target">The existing destination.</param>
-    private static unsafe void ReadSetOriginal<TOptions>(byte[] payload, SortedSet<string?> target)
+    private static void ReadSetOriginal<TOptions>(byte[] payload, SortedSet<string?> target)
         where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pointer = payload)
+        using (payload.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> span = new(pointer, payload.Length);
+            ReadOnlySpan<byte> span = payload.AsSpan(0, payload.Length);
             var reader = new LuminPackReader(ref span);
             int count = reader.ReadLength(1);
             target.Clear();
@@ -260,12 +260,12 @@ public sealed class SortedReuseConstructionTest
     /// <typeparam name="TOptions">The complete binary profile.</typeparam>
     /// <param name="payload">The complete or truncated record.</param>
     /// <param name="target">The existing destination.</param>
-    private static unsafe void ReadListOriginal<TOptions>(byte[] payload, ref SortedList<string, SortedReuseCallbackValue> target)
+    private static void ReadListOriginal<TOptions>(byte[] payload, ref SortedList<string, SortedReuseCallbackValue> target)
         where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pointer = payload)
+        using (payload.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> span = new(pointer, payload.Length);
+            ReadOnlySpan<byte> span = payload.AsSpan(0, payload.Length);
             var reader = new LuminPackReader(ref span);
             int count = reader.ReadLength(1);
             target.Clear();

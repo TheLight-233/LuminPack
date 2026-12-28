@@ -164,10 +164,10 @@ public sealed class JsonDictionaryStorageTest
     /// <param name="json">The bounded document or prefix.</param>
     /// <param name="utf16">Whether to read UTF-16 input.</param>
     /// <returns>The initial capacity hint.</returns>
-    private static unsafe int Hint(string json, bool utf16)
+    private static int Hint(string json, bool utf16)
     {
         var bytes = (utf16 ? Encoding.Unicode : Encoding.UTF8).GetBytes(json);
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes;
             var reader = new LuminPackJsonReader(ref input, null!);

@@ -124,11 +124,11 @@ public sealed class SmallHashSetWriteTest
     /// <param name="offset">The first writable byte.</param>
     /// <param name="length">The complete writable length.</param>
     /// <returns>The completed writer position.</returns>
-    private static unsafe int WriteInto<T>(HashSet<T> source, byte[] bytes, int offset, int length) where T : unmanaged
+    private static int WriteInto<T>(HashSet<T> source, byte[] bytes, int offset, int length) where T : unmanaged
     {
-        fixed (byte* pointer = bytes)
+        using (bytes.AsMemory().Pin())
         {
-            Span<byte> span = new(pointer + offset, length);
+            Span<byte> span = bytes.AsSpan(offset, length);
             var writer = new LuminPackWriter(ref span);
             LuminPackMarshal.WriteSmallHashSetRaw(ref writer, source);
             return writer.Position;

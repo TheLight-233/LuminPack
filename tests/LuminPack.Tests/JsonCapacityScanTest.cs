@@ -8,7 +8,7 @@ namespace LuminPackUnitTest;
 
 /// <summary>Checks structural hints independently of generated collection construction.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public sealed unsafe class JsonCapacityScanTest
+public sealed class JsonCapacityScanTest
 {
     private delegate ulong EscapeMask(ulong quotes, ulong slashes, int width, ref bool carry);
 
@@ -147,7 +147,7 @@ public sealed unsafe class JsonCapacityScanTest
         where TOptions : struct, ILuminPackOptions
     {
         byte[] bytes = [0xFF, .. encoding.GetBytes(json), 0xFF];
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
             var reader = new LuminPackJsonReader(ref input, null);
@@ -186,7 +186,7 @@ public sealed unsafe class JsonCapacityScanTest
             Assert.Equal(-1, Hint(odd, true));
         }
         byte[] input = encoding.GetBytes("[1,2]");
-        fixed (byte* pin = input)
+        using (input.AsMemory().Pin())
         {
             ReadOnlySpan<byte> span = input;
             var reader = new LuminPackJsonReader(ref span, null);
@@ -205,7 +205,7 @@ public sealed unsafe class JsonCapacityScanTest
         {
             byte[] carrier = Enumerable.Repeat((byte)0xA5, source.Length + 8).ToArray();
             source.CopyTo(carrier, offset);
-            fixed (byte* pin = carrier)
+            using (carrier.AsMemory().Pin())
             {
                 ReadOnlySpan<byte> input = carrier.AsSpan(offset, source.Length);
                 var reader = new LuminPackJsonReader(ref input, null);
@@ -239,7 +239,7 @@ public sealed unsafe class JsonCapacityScanTest
     /// <returns>The hint.</returns>
     private static int Hint(byte[] bytes, bool utf16, bool entries = false)
     {
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes;
             var reader = new LuminPackJsonReader(ref input, null);

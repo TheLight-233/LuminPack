@@ -1,6 +1,8 @@
 using System;
 using System.Buffers;
 using System.Linq;
+using System.Runtime.InteropServices;
+using LuminPack.Code;
 using System.Text;
 using LuminPack.Core;
 using LuminPack.Option;
@@ -9,7 +11,7 @@ using Xunit;
 namespace LuminPackUnitTest;
 /// <summary>Checks complete UTF-8 JSON writes and their bounded fallbacks on portable and modern targets.</summary>
 [Collection(nameof(RuntimeStateCollection))]
-public unsafe class PortableJsonStringCapacityTest
+public class PortableJsonStringCapacityTest
 {
     /// <summary>Preserves the existing quoted representation for all code units at packed-prefix boundaries.</summary>
     [Fact]
@@ -18,7 +20,7 @@ public unsafe class PortableJsonStringCapacityTest
         char[] text = Enumerable.Repeat('x', 65).ToArray();
         byte[] output = new byte[1024];
         var state = new LuminPackWriterOptionalState();
-        fixed(byte* pinned = output)
+        using (output.AsMemory().Pin())
         foreach (int position in new[] { 0, 7, 15, 31, 64 })
         {
             for (int code = 0; code <= char.MaxValue; code++)
@@ -49,7 +51,7 @@ public unsafe class PortableJsonStringCapacityTest
             foreach (int capacity in new[] { 0, 1, 2, 7, 8, 15, 16, 31, 32, expected.Length - 1, expected.Length, value.Length * 3 + 2, value.Length * 6 + 2 }.Distinct())
             {
                 byte[] guarded = Enumerable.Repeat((byte)0xa5, capacity + 20).ToArray();
-                fixed (byte* pinned = guarded)
+                using (guarded.AsMemory().Pin())
                 {
                     Span<byte> window = guarded.AsSpan(3, capacity);
                     var writer = new LuminPackJsonWriter(ref window, state);
@@ -103,8 +105,8 @@ public unsafe class PortableJsonStringCapacityTest
                 Assert.Equal(capacity, owner.TotalLength);
                 Assert.Equal(hint, writer.Buffer.Length);
                 Assert.Equal(-1, writer.Buffer.IndexOfAnyExcept((byte)0));
-                fixed (byte* address = writer.Buffer)
-                    Assert.Equal(0, (int)((nuint)address & 63));
+                ref byte first = ref MemoryMarshal.GetReference(writer.Buffer);
+                Assert.Equal(0, (int)(LuminPackMarshal.AddressOf(ref first) & 63));
 
                 writer.Write<LuminPackUtf8LengthOptions>("shipment");
                 Assert.Equal(0, output.WrittenCount);
@@ -136,7 +138,7 @@ public unsafe class PortableJsonStringCapacityTest
         byte[] output = new byte[32768];
         var state = new LuminPackWriterOptionalState();
         foreach (string value in new[] { new string('x', 4096), new string('\u4e2d', 4096), new string('x', 256) + "\ud800", new string('\n', 1024) })
-        fixed (byte* pinned = output)
+        using (output.AsMemory().Pin())
         {
             Span<byte> window = output;
             for (int i = 0; i < 64; i++) { var warm = new LuminPackJsonWriter(ref window, state); warm.Write<LuminPackUtf8LengthOptions>(value); }

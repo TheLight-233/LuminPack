@@ -292,10 +292,10 @@ public sealed class ReaderPreaccessBoundsTest
     }
     /// <summary>Keeps a scalar destination and cursor unchanged when only part of its storage is readable.</summary>
     [Fact]
-    public unsafe void ScalarDestinationIsUnchangedBeforeFailedAdvance()
+    public void ScalarDestinationIsUnchangedBeforeFailedAdvance()
     {
         byte[] backing = [137, 0, 0, 0];
-        fixed (byte* pinned = backing)
+        using (backing.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = backing.AsSpan(0, 1);
             var reader = new LuminPackReader(ref input);
@@ -322,10 +322,10 @@ public sealed class ReaderPreaccessBoundsTest
     /// <typeparam name="T">The unmanaged scalar storage.</typeparam>
     /// <param name="source">The bytes present beyond the shortened input window.</param>
     /// <param name="original">The destination value that must survive rejection.</param>
-    private static unsafe void CheckWideScalar<T>(T source, T original) where T : unmanaged
+    private static void CheckWideScalar<T>(T source, T original) where T : unmanaged
     {
         byte[] backing = MemoryMarshal.AsBytes(new[] { source }.AsSpan()).ToArray();
-        fixed (byte* pinned = backing)
+        using (backing.AsMemory().Pin())
         {
             for (int length = 0; length < backing.Length; length++)
             {

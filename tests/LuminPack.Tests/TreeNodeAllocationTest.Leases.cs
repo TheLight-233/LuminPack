@@ -150,7 +150,7 @@ public sealed partial class TreeNodeAllocationTest
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public unsafe void FailedHashReadsReturnNestedLeases(bool dictionary)
+    public void FailedHashReadsReturnNestedLeases(bool dictionary)
     {
         HashLeaseKey.Failure = null;
         var items = new[] { new HashLeaseKey { Value = 7 }, new HashLeaseKey { Value = 11 } };
@@ -175,7 +175,7 @@ public sealed partial class TreeNodeAllocationTest
             byte[] bytes = output.GetSpan().ToArray();
             ImmutableHashSet<HashLeaseKey>? readSet = null;
             ImmutableDictionary<HashLeaseKey, int>? readMap = null;
-            fixed (byte* pin = bytes) Read();
+            using (bytes.AsMemory().Pin()) Read();
             var failure = new InvalidOperationException("Selected decoded hash failure");
             long[] expectedHashes = ArrayPool<long>.Shared.Rent(16);
             var expectedItems = ArrayPool<HashLeaseKey>.Shared.Rent(16);
@@ -191,7 +191,7 @@ public sealed partial class TreeNodeAllocationTest
                 readSet = null; readMap = null;
                 HashLeaseKey.Calls = 0; HashLeaseKey.FailAt = 1; HashLeaseKey.Failure = failure;
                 Exception? observed = null;
-                try { fixed (byte* pin = bytes) Read(); } catch (Exception error) { observed = error; }
+                try { using (bytes.AsMemory().Pin()) Read(); } catch (Exception error) { observed = error; }
                 actualHashes = ArrayPool<long>.Shared.Rent(16);
                 actualItems = ArrayPool<HashLeaseKey>.Shared.Rent(16);
                 actualPairs = ArrayPool<KeyValuePair<HashLeaseKey, int>>.Shared.Rent(16);

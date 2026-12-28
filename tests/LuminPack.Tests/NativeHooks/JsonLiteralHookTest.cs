@@ -105,7 +105,7 @@ public sealed unsafe class JsonLiteralHookTest : IDisposable
     private static string Read(byte[] bytes, bool wide)
     {
         using var state = new LuminPackReaderOptionalState();
-        fixed (byte* pin = bytes)
+        using (bytes.AsMemory().Pin())
         {
             ReadOnlySpan<byte> input = bytes;
             var reader = new LuminPackJsonReader(ref input, state);

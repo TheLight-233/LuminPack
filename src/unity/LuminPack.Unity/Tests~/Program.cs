@@ -6,7 +6,6 @@ using LuminPack.Core;
 using LuminPack.Unity;
 using UnityEngine;
 
-unsafe
 {
     LuminUnity.Register();
     Check<Vector2>(new Vector2(1.25f, -2.5f), LuminUnity.Write, LuminUnity.Read);
@@ -37,7 +36,7 @@ unsafe
 /// <summary>Checks a complete external codec without running the source generator or rebuilding Core.</summary>
 /// <typeparam name="T">The Unity value.</typeparam>
 /// <param name="value">The test value.</param><param name="write">Binary writer.</param><param name="read">Binary reader.</param>
-static unsafe void Check<T>(T value, LuminPackWriteDelegate<T> write,
+static void Check<T>(T value, LuminPackWriteDelegate<T> write,
     LuminPackReadDelegate<T> read) where T : unmanaged
 {
     nint key = LuminPackMarshal.GetMethodTable(typeof(T));
@@ -50,16 +49,16 @@ static unsafe void Check<T>(T value, LuminPackWriteDelegate<T> write,
     write(ref probeWriter, value);
     int length = probeWriter.Position;
     byte[] bytes = Enumerable.Repeat((byte)0xA5, length + 16).ToArray();
-    fixed (byte* data = bytes)
+    using (bytes.AsMemory().Pin())
     {
-        Span<byte> output = new(data + 3, length);
+        Span<byte> output = bytes.AsSpan(3, length);
         var writer = new LuminPackWriter(ref output);
         write(ref writer, value);
         if (writer.Position != length)
             LuminPackExceptionHelper.ThrowInvalidOperationException(typeof(T).Name + ": record length changed between writes.");
         for (int prefix = 0; prefix < length; prefix++)
         {
-            ReadOnlySpan<byte> shortened = new(data + 3, prefix);
+            ReadOnlySpan<byte> shortened = bytes.AsSpan(3, prefix);
             var reader = new LuminPackReader(ref shortened);
             T sentinel = value;
             byte[] before = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref sentinel, 1)).ToArray();
@@ -72,14 +71,14 @@ static unsafe void Check<T>(T value, LuminPackWriteDelegate<T> write,
             if (!rejected || reader.Position != 0 || !before.AsSpan().SequenceEqual(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref sentinel, 1))))
                 LuminPackExceptionHelper.ThrowInvalidOperationException(typeof(T).Name + ": truncated input mutated state.");
         }
-        ReadOnlySpan<byte> input = new(data + 3, length);
+        ReadOnlySpan<byte> input = bytes.AsSpan(3, length);
         var complete = new LuminPackReader(ref input);
         T restored = default;
         read(ref complete, ref restored);
         byte[] again = new byte[length];
-        fixed (byte* repeat = again)
+        using (again.AsMemory().Pin())
         {
-            Span<byte> secondOutput = new(repeat, length);
+            Span<byte> secondOutput = again.AsSpan(0, length);
             var secondWriter = new LuminPackWriter(ref secondOutput);
             write(ref secondWriter, restored);
         }
@@ -87,16 +86,16 @@ static unsafe void Check<T>(T value, LuminPackWriteDelegate<T> write,
             LuminPackExceptionHelper.ThrowInvalidOperationException(typeof(T).Name + ": unstable field round trip.");
         byte[] alias = new byte[3 + Math.Max(length, System.Runtime.CompilerServices.Unsafe.SizeOf<T>())];
         bytes.AsSpan(3, length).CopyTo(alias.AsSpan(3));
-        fixed (byte* aliasedData = alias)
+        using (alias.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> framed = new(aliasedData, 3 + length);
+            ReadOnlySpan<byte> framed = alias.AsSpan(0, 3 + length);
             var aliasReader = new LuminPackReader(ref framed);
             aliasReader.Advance(3);
             ref T aliasValue = ref System.Runtime.CompilerServices.Unsafe.As<byte, T>(ref alias[3]);
             read(ref aliasReader, ref aliasValue);
-            fixed (byte* repeat = again)
+            using (again.AsMemory().Pin())
             {
-                Span<byte> secondOutput = new(repeat, length);
+                Span<byte> secondOutput = again.AsSpan(0, length);
                 var secondWriter = new LuminPackWriter(ref secondOutput);
                 write(ref secondWriter, aliasValue);
             }

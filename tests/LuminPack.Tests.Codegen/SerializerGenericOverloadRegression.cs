@@ -36,7 +36,7 @@ internal static class SerializerGenericOverloadRegression
                 private static void RawJsonWrite(ref LuminPack.Core.LuminPackJsonWriter writer, in RawJsonPayload value) => writer.WriteRaw(value.Bytes);
                 private static void RawJsonRead(ref LuminPack.Core.LuminPackJsonReader reader, ref RawJsonPayload value) => throw new System.NotSupportedException();
 
-                public static unsafe void Register<TProfile>() where TProfile : struct, LuminPack.Option.ILuminPackOptions
+                public static void Register<TProfile>() where TProfile : struct, LuminPack.Option.ILuminPackOptions
                     => LuminPack.LuminPackSerializer.Register<GenericPayload, TProfile>(Write<TProfile>, Read<TProfile>, WriteJson<TProfile>, ReadJson<TProfile>);
                 private static void Write<TProfile>(ref LuminPack.Core.LuminPackWriter writer, in GenericPayload value) where TProfile : struct, LuminPack.Option.ILuminPackOptions
                     => LuminPack.LuminPackSerializer.Serialize<TProfile>(ref writer, in value);
@@ -285,7 +285,7 @@ internal static class SerializerGenericOverloadRegression
                     return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(digest.ToArray()));
                 }
             #if REGISTER
-                static unsafe void Register()
+                static void Register()
                 {
                     LuminPackSerializer.Register<Item>(Write, Read, WriteJson, ReadJson);
                     LuminPackSerializer.Register<OverrideValue>(WriteOverride, ReadOverride);

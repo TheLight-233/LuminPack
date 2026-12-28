@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Runtime.CompilerServices;
 using System.Collections.Immutable;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
@@ -29,8 +30,8 @@ public sealed class JsonStringMatchTest
             string[] values = [null!, "", "one", "two", null!, "s-\u4E2D\u00E9\uD83D\uDE03", new string('a', 15),
                 new string('b', 16), new string('\u4E2D', 80), "tail", null!];
             bool supported = BitConverter.IsLittleEndian && (encoding == Encoding.UTF8 ?
-                PackedSimd.IsSupported || IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) :
-                IntPtr.Size == 8 && Vector128.IsHardwareAccelerated);
+                PackedSimd.IsSupported || Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) :
+                Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated);
             var chain = ImmutableStack.CreateRange(values.Reverse());
             int unit = encoding.GetByteCount("[");
             string json = "[";

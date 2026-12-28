@@ -446,12 +446,12 @@ internal static partial class SerializerFrameworkEntryRegression
                 object current=kind==0?(object)type:kind==1?culture:kind==2?uri:lazy;string state=kind==0?type?.AssemblyQualifiedName:kind==1?culture?.Name:kind==2?uri?.OriginalString:lazy?.Value.ToString();
                 result.AppendLine("read:"+typeof(P).Name+":"+kind+":"+json+":"+Convert.ToBase64String(bytes)+":"+error+":"+consumed+":"+ReferenceEquals(original,current)+":"+state);
             }
-            static unsafe string Observe<P>(Type value,int width,bool json)where P:struct,ILuminPackOptions
+            static string Observe<P>(Type value,int width,bool json)where P:struct,ILuminPackOptions
             {
                 byte[] bytes=Enumerable.Repeat((byte)0xCC,width+16).ToArray();string error="none";int cursor;NameType.Gets=0;
-                fixed(byte* pointer=bytes)
+                using (bytes.AsMemory().Pin())
                 {
-                    Span<byte> span=new(pointer,width);
+                    Span<byte> span=bytes.AsSpan(0, width);
                     if(json){var writer=new LuminPackJsonWriter(ref span,new());try{LuminPackSerializer.SerializeJson<Type, P>(ref writer,in value);}catch(Exception e){error=e.GetType().Name;}cursor=writer.Position;}
                     else{var writer=new LuminPackWriter(ref span);try{LuminPackSerializer.Serialize<Type, P>(ref writer,in value);}catch(Exception e){error=e.GetType().Name;}cursor=writer.Position;}
                 }

@@ -19,7 +19,7 @@
     <DefineConstants Condition="'$(LuminPackTestArea)' == 'Hooks'">$(DefineConstants);LUMINPACK_TEST_NETSTANDARD_CORE</DefineConstants>
     <GenerateProgramFile>false</GenerateProgramFile>
     <LangVersion>latest</LangVersion>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AllowUnsafeBlocks Condition="'$(LuminPackTestArea)' == 'Hooks'">true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!-- LuminPackGenerator selects Next (default) or the legacy generator, for example
        -p:LuminPackGenerator=Legacy -p:LuminPackTestArea=Safety. Next builds skip the legacy generator project.
@@ -59,7 +59,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'All'">
     <Compile Remove="**/*.cs" />
-    <Compile Include="RuntimeStateCollection.cs;WireBytes.cs" />
+    <Compile Include="RuntimeStateCollection.cs;WireBytes.cs;CompiledProfileAliases.cs" />
     <Compile Include="JsonDomTest.cs;TestWorker.cs;AreaProgram.cs" />
     <Compile Include="JsonDomFormatterTest.cs" Condition="'$(LuminPackGenerator)' == 'Next' And '$(LuminPackTestArea)' != 'Hooks'" />
   </ItemGroup>

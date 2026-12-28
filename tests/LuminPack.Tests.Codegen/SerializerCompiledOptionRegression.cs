@@ -365,7 +365,7 @@ internal static partial class SerializerCompiledOptionRegression
                 public bool ValidateJsonSyntax => true;
                 public int MaxJsonDepth => 32;
             }
-            public static unsafe class Entry
+            public static class Entry
             {
                 public static void Check()
                 {

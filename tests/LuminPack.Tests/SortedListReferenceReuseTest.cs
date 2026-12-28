@@ -156,12 +156,12 @@ public sealed class SortedListReferenceReuseTest
     /// <typeparam name="TOptions">The complete binary string profile.</typeparam>
     /// <param name="bytes">The selected input window.</param>
     /// <param name="value">The existing sorted list.</param>
-    private static unsafe void ReadExpected<TOptions>(byte[] bytes, ref SortedList<string, ReferenceReuseValue> value)
+    private static void ReadExpected<TOptions>(byte[] bytes, ref SortedList<string, ReferenceReuseValue> value)
         where TOptions : struct, ILuminPackOptions
     {
-        fixed (byte* pinned = bytes)
+        using (bytes.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> input = new(pinned, bytes.Length);
+            ReadOnlySpan<byte> input = bytes.AsSpan(0, bytes.Length);
             var reader = new LuminPackReader(ref input);
             reader.TryReadCollectionHead(out int length);
             var prior = value.Take(Math.Min(length, value.Count)).ToArray();

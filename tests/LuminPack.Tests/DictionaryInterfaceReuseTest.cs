@@ -138,11 +138,11 @@ public sealed class DictionaryInterfaceReuseTest
 
     /// <summary>Keeps explicit reader cursor publication identical to the existing concrete operation on failure.</summary>
     [Fact]
-    public unsafe void ExplicitReaderFailuresKeepTheConcreteCursor()
+    public void ExplicitReaderFailuresKeepTheConcreteCursor()
     {
         var source = new Dictionary<string, ReferenceReuseValue> { ["a"] = Make(137), ["b"] = Make(271) };
         byte[] bytes = LuminPackSerializer.Serialize(source);
-        fixed (byte* pinned = bytes)
+        using (bytes.AsMemory().Pin())
         {
             for (int prefix = 0; prefix < bytes.Length; prefix++)
             {

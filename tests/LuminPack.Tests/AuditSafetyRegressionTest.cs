@@ -409,11 +409,11 @@ public class AuditSafetyRegressionTest
     /// <summary>Reads one pinned UTF-8 record, including on pointer-cursor compatibility targets.</summary>
     /// <param name="bytes">The length-prefixed record.</param>
     /// <returns>The decoded text.</returns>
-    private static unsafe string ReadUtf8(byte[] bytes)
+    private static string ReadUtf8(byte[] bytes)
     {
-        fixed (byte* first = bytes)
+        using (bytes.AsMemory().Pin())
         {
-            ReadOnlySpan<byte> span = new(first, bytes.Length);
+            ReadOnlySpan<byte> span = bytes.AsSpan(0, bytes.Length);
             var reader = new LuminPackReader(ref span);
             return reader.Read<LuminPackUtf8LengthOptions>((string?)null)!;
         }

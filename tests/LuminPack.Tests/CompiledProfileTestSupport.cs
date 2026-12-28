@@ -1,11 +1,3 @@
-global using TestUtf8Length = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf8LengthStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackTrustedJson>;
-global using TestUtf8Token = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf8TokenStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackTrustedJson>;
-global using TestUtf16Length = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf16LengthStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackTrustedJson>;
-global using TestUtf16Token = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf16TokenStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackTrustedJson>;
-global using TestStrictUtf8Length = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf8LengthStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackStrictJson>;
-global using TestStrictUtf8Token = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf8TokenStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackStrictJson>;
-global using TestStrictUtf16Length = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf16LengthStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackStrictJson>;
-global using TestStrictUtf16Token = global::LuminPack.Option.LuminPackOptions<global::LuminPack.Option.LuminPackUtf16TokenStrings, global::LuminPack.Option.LuminPackGeneralFormat, global::LuminPack.Option.LuminPackDefaultDepth, global::LuminPack.Option.LuminPackStrictJson>;
 using System.Buffers;
 using System.Reflection;
 using System.Runtime.CompilerServices;
