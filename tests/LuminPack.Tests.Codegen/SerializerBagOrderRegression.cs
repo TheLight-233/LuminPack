@@ -28,6 +28,7 @@ internal static class SerializerBagOrderRegression
         const string MatchTail = "TryReadConcurrentStackTail";
         const string FreshRun = "ReadFreshStringRun";
         const string StackJson = "TryWriteConcurrentStackJson";
+        const string MapFactory = "CreateJsonConcurrentDictionary";
         const string Prefix = "StageJsonPrefix";
         const string MapJson = "TryWriteConcurrentDictionaryJson";
         const string MapTraversal = "EnumerateConcurrentDictionary";
@@ -46,7 +47,7 @@ internal static class SerializerBagOrderRegression
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
         string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore, StackJson, MatchTail], [Lease, Traverse, scalar[1], queue[1], Stage, MapTraversal], [Root, Push, scalar[2], Strings, MapJson, FreshRun],
-            [Append, Seed, ReadRange, scalar[3], StringElement, Property], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture, Prefix], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement, StackJson, MapTraversal, MapJson, Property, MatchTail, FreshRun, Prefix], []];
+            [Append, Seed, ReadRange, scalar[3], StringElement, Property], [Publish, scalar[4], Record, MapFactory], [Fresh, StackRecord, Capture, Prefix], [.. helpers, .. scalar, .. queue, Restore, Stage, StringElement, StackJson, MapTraversal, MapJson, Property, MatchTail, FreshRun, Prefix, MapFactory], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -99,6 +100,8 @@ internal static class SerializerBagOrderRegression
                 foreach (string helper in queue)
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) == missing.Any(queue.Contains))
                         throw new InvalidOperationException("Incomplete string queue transfer in " + mode);
+                if (all.Contains("." + MapFactory + "<", StringComparison.Ordinal) == missing.Contains(MapFactory))
+                    throw new InvalidOperationException("Incorrect fresh concurrent JSON dictionary factory in " + mode);
                 if (all.Contains(".StageJsonPrefix<TLuminProfile>(ref reader)", StringComparison.Ordinal) ==
                     (missing.Contains(Prefix) || missing.Any(scalar.Contains)))
                     throw new InvalidOperationException("Incorrect concurrent property prefix selection in " + mode);
@@ -255,7 +258,13 @@ internal static class SerializerBagOrderRegression
                 var retainedMap = targetMap;
                 LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(sourceMap), ref targetMap);
                 sourceMap["k37"] = -1;
-                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(sourceMap), ref targetMap);
+                string mapJson = LuminPackSerializer.SerializeJson(sourceMap);
+                ConcurrentDictionary<string, int> freshMap = null!;
+                LuminPackSerializer.DeserializeJson(mapJson, ref freshMap);
+                if (freshMap.Count != sourceMap.Count || !ReferenceEquals(sourceMap.Comparer, freshMap.Comparer) ||
+                    sourceMap.Any(pair => freshMap[pair.Key] != pair.Value))
+                    throw new Exception("Fresh concurrent JSON dictionary changed.");
+                LuminPackSerializer.DeserializeJson(mapJson, ref targetMap);
                 if (!ReferenceEquals(retainedMap, targetMap) || targetMap.Count != 80 || targetMap["k37"] != -1)
                     throw new Exception("Concurrent scalar refill changed.");
 

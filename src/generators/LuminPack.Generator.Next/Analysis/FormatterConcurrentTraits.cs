@@ -6,6 +6,28 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Selects compatible value traversals without changing concurrent capture contracts.</summary>
 internal static class FormatterConcurrentTraits
 {
+    /// <summary>Checks the optional string-key JSON constructor against the closed dictionary.</summary>
+    /// <param name="compilation">The consumer compilation.</param>
+    /// <param name="dictionary">The concrete destination type.</param>
+    /// <returns>Whether the generated factory call has a compatible signature.</returns>
+    internal static bool HasJsonConcurrentDictionaryFactory(Compilation compilation, INamedTypeSymbol dictionary)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && options != null &&
+            owner.GetMembers("CreateJsonConcurrentDictionary").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, RefKind: RefKind.None,
+                    Parameters.Length: 2, ReturnType: INamedTypeSymbol result } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
+                    HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+                method.TypeParameters[1] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], options) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean } &&
+                SymbolEqualityComparer.Default.Equals(result, dictionary.OriginalDefinition.Construct(dictionary.TypeArguments[0], method.TypeParameters[0])));
+    }
+
     /// <summary>Checks the closed string-key refill factory and its generated call surface.</summary>
     /// <param name="compilation">The consumer's compilation.</param>
     /// <param name="dictionary">The closed concurrent dictionary type.</param>

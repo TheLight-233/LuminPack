@@ -1073,6 +1073,10 @@ internal static class FormatterCapabilities
         }
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            FormatterConcurrentTraits.HasJsonConcurrentDictionaryFactory(compilation, named))
+            result.Add("JsonConcurrentDictionaryFactory");
+        if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             FormatterConcurrentTraits.HasStagedStringPublication(compilation, named))
             result.Add("StagedStringPublication");
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&

@@ -1498,7 +1498,12 @@ internal static class PairedDictionaryOwnerTemplate
                     else
                     {
                         w.Line("if (value is null)");
-                        w.Indented(() => w.Line("value = new " + dictionary + "();"));
+                        bool records = value != "string" && (context.OrdinaryObjectValue || context.Payload != null);
+                        if (key == "string" && (records || context.UsesRawOrStringEntries) && context.Supports("JsonConcurrentDictionaryFactory"))
+                            w.Indented(() => w.Line("value = global::LuminPack.Code.LuminPackCollectionAccess.CreateJsonConcurrentDictionary<" +
+                                value + ", TLuminProfile>(ref reader, " + (records ? "true" : "false") + ");"));
+                        else
+                            w.Indented(() => w.Line("value = new " + dictionary + "();"));
                         w.Line("else");
                         w.Indented(() => w.Line("value.Clear();"));
                     }
