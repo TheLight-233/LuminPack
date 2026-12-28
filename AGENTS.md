@@ -62,6 +62,14 @@ experiments/    untracked, isolated performance experiments; nothing here ships
 
 ## Mechanism rules
 
+### Managed C# memory access
+
+- Use `LuminPackReader.Read<T>(ref source)` and `LuminPackWriter.Write(ref destination, value)` for scalar binary I/O. Do not call the read or write methods of `BinaryPrimitives`. Validate the entire window or reserve the destination first. Preserve explicit byte order with `LuminPackEndian` or byte reversal.
+- Use `Unsafe.SizeOf<IntPtr>()` for native width. Prefer a managed `ref` plus `Unsafe.Add` over direct array and span indexing in validated loops. Keep checked indexing when it supplies a required bounds check. Never let a reference outlive its storage.
+- Maintained C# and generated C# must compile without pointer syntax, `fixed` or `unsafe` contexts. Only native ABI boundaries (including Burst projections and their interop tests) and intrinsics that require pointers may use them. Isolate those operations and keep the rest of the code on managed references.
+
+### Implementation constraints
+
 1. **Keep every established mechanism.** Local + As storage views, virtual Union dispatch and its cached generic
    slots, version-tolerant descriptor tables and scoped schema registration, reference tracking, raw unmanaged paths and
    `StructLayout`, constructor/pool/reuse behavior, callbacks, specialized formatters, registration through typed

@@ -379,6 +379,10 @@ The history of individual approvals lives in Git. When this document, the code a
 
 ## 3. Safety rules
 
+- Use `LuminPackReader.Read<T>(ref source)` and `LuminPackWriter.Write(ref destination, value)` for scalar binary I/O. Do not call the read or write methods of `BinaryPrimitives`. Validate the entire window or reserve the destination first. Preserve explicit byte order with `LuminPackEndian` or byte reversal.
+- Use `Unsafe.SizeOf<IntPtr>()` for native width. Prefer a managed `ref` plus `Unsafe.Add` over direct array and span indexing in validated loops. Keep checked indexing when it supplies a required bounds check. Never let a reference outlive its storage.
+- Maintained C# and generated C# must compile without pointer syntax, `fixed` or `unsafe` contexts. Only native ABI boundaries (including Burst projections and their interop tests) and intrinsics that require pointers may use them. Isolate those operations and keep the rest of the code on managed references.
+
 1. **Reader checks stay on in Release.** The advancing Reader's public `EnsureReadable` and its callers (`Advance`, fixed storage batches, Union framing) are active in every configuration. Do not restore `Conditional("DEBUG")`, wrap checks in `#if DEBUG`, or bypass them for performance.
 2. **Check before access.** Generated cursor arithmetic that replaces `Advance` keeps its range check before moving the cursor. Scalar reads and fixed-field fallbacks validate the complete range before any unsafe load or destination write.
 3. **Dynamic checks stay.** Collection, string and bulk-payload header and payload validation is mandatory. A count is validated against the remaining input before any allocation sized from it.

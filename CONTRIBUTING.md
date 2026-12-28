@@ -175,6 +175,10 @@ The [C application mapper](tools/LuminPack.JsonPerformanceProbe/character_save.h
 
 ## Source conventions
 
+- Use `LuminPackReader.Read<T>(ref source)` and `LuminPackWriter.Write(ref destination, value)` for scalar binary I/O. Do not call the read or write methods of `BinaryPrimitives`. Validate the entire window or reserve the destination first. Preserve explicit byte order with `LuminPackEndian` or byte reversal.
+- Use `Unsafe.SizeOf<IntPtr>()` for native width. Prefer a managed `ref` plus `Unsafe.Add` over direct array and span indexing in validated loops. Keep checked indexing when it supplies a required bounds check. Never let a reference outlive its storage.
+- Maintained C# and generated C# must compile without pointer syntax, `fixed` or `unsafe` contexts. Only native ABI boundaries (including Burst projections and their interop tests) and intrinsics that require pointers may use them. Isolate those operations and keep the rest of the code on managed references.
+
 - Follow `.editorconfig`: four spaces, UTF-8.
 - English for code, comments, XML documentation, diagnostics, tests and maintenance documents. README files and `*.cn.md` editions are the exception. Write multilingual test strings with Unicode escapes.
 - Every maintained source method, constructor, operator and conversion has XML documentation with a summary, parameters, type parameters and return value. Put comments before attributes. Generated code documents directly callable `LuminPackSerializer` APIs and the facade type; internal roots, forwarders and support declarations omit XML and suppress CS1591.

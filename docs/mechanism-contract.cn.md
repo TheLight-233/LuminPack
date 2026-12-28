@@ -379,6 +379,10 @@
 
 ## 3. 安全规则
 
+- 二进制标量读写统一使用 `LuminPackReader.Read<T>(ref source)` 和 `LuminPackWriter.Write(ref destination, value)`，禁止直接调用 `BinaryPrimitives` 的读写方法。读取前校验完整范围，写入前预留空间。用 `LuminPackEndian` 或字节反转保留协议规定的字节序。
+- 判断平台位宽统一使用 `Unsafe.SizeOf<IntPtr>()`。已验证范围的循环优先使用托管 `ref` 和 `Unsafe.Add`，尽量避免数组和 Span 下标访问。若下标访问承担必要的边界检查，应保留检查。引用不得超出存储的有效期。
+- 维护中的 C# 及生成的 C# 禁止指针语法、`fixed` 和 `unsafe` 上下文。仅原生 ABI 边界（含 Burst 投影及互操作测试）和只接受指针的 SIMD 指令可例外。将这些操作限制在边界内，其余代码使用托管引用。
+
 1. **Release 下保留 Reader 检查。** 前进式 Reader 的 public `EnsureReadable` 及其调用者（`Advance`、固定存储批次、Union 帧）在所有配置下都启用。不得恢复 `Conditional("DEBUG")`、用 `#if DEBUG` 包裹，或为了性能绕过它们。
 2. **先检查后访问。** 替代 `Advance` 的生成游标运算，在移动游标之前保留范围检查。标量读取和固定字段回退在任何 unsafe 加载或写入目标之前校验完整范围。
 3. **保留动态检查。** 集合、字符串和批量负载的头部与负载校验是必需的。任何按计数分配之前，先用剩余输入长度校验该计数。

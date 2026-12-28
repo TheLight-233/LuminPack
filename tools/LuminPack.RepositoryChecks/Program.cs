@@ -31,13 +31,14 @@ internal static class RepositoryStandards
         var failures = new SortedSet<string>(StringComparer.Ordinal);
         int methods = 0;
         int files = 0;
-        foreach (string folder in new[] { "src", "tests", "benchmarks", "tools", "docs", "skills", ".github" })
+        foreach (string folder in new[] { "src", "tests", "benchmarks", "tools", "eng", "docs", "skills", ".github" })
         {
             string path = Path.Combine(root, folder);
             if (!Directory.Exists(path)) continue;
-            foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Where(IsRepositoryText))
+            foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
             {
                 string relative = Path.GetRelativePath(root, file);
+                if (!IsRepositoryText(relative)) continue;
                 string source = File.ReadAllText(file);
                 if (relative.StartsWith("src" + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                     !Path.GetFileName(file).StartsWith("LuminPackMarshal.Copy", StringComparison.Ordinal) &&
@@ -56,6 +57,18 @@ internal static class RepositoryStandards
 
                 if (Path.GetExtension(file) != ".cs") continue;
                 files++;
+                string pathKey = relative.Replace(Path.DirectorySeparatorChar, '/');
+                bool maintained = !pathKey.StartsWith("src/generators/LuminPack.Generator/", StringComparison.Ordinal);
+                if (maintained)
+                {
+                    // Include generated C# templates and inactive conditional branches.
+                    foreach (Match match in Regex.Matches(source,
+                        @"\b(?:IntPtr\s*\.\s*Size\b|BinaryPrimitives\s*\.\s*(?:Read|Write)\w+|Unsafe\s*\.\s*AsPointer\b)"))
+                    {
+                        int line = source.AsSpan(0, match.Index).Count('\n') + 1;
+                        failures.Add($"{relative}:{line}: Use managed references, Unsafe.SizeOf<IntPtr>() and Core scalar I/O.");
+                    }
+                }
                 var seen = new HashSet<int>();
                 foreach (string[] symbols in SymbolConfigurations)
                 {
@@ -63,6 +76,7 @@ internal static class RepositoryStandards
                     foreach (var diagnostic in tree.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error || diagnostic.Id == "CS1570"))
                         failures.Add($"{relative}:{diagnostic.Location.GetLineSpan().StartLinePosition.Line + 1}: {diagnostic.Id}: {diagnostic.GetMessage()}");
                     var syntax = tree.GetRoot();
+                    if (maintained) CheckManagedAccess(syntax, pathKey, failures);
                     if (relative.StartsWith("src" + Path.DirectorySeparatorChar + "LuminPack.Core" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                         CheckBinaryStringDispatch(syntax, relative, failures);
                     foreach (var method in syntax.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
@@ -87,6 +101,41 @@ internal static class RepositoryStandards
         foreach (string failure in failures) Console.Error.WriteLine(failure);
         Console.WriteLine($"Checked {methods} method declarations in {files} C# files across .NET Standard, modern .NET, and Unity branches; {failures.Count} violation(s).");
         return failures.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>Restricts pointer syntax to the native hook ABI and pointer-only intrinsics.</summary>
+    /// <param name="syntax">The active C# configuration.</param>
+    /// <param name="path">The normalized repository path.</param>
+    /// <param name="failures">The diagnostics collected across configurations.</param>
+    private static void CheckManagedAccess(SyntaxNode syntax, string path, ISet<string> failures)
+    {
+        if (path.StartsWith("src/unity/LuminPack.Burst/", StringComparison.Ordinal) ||
+            path.StartsWith("src/core/LuminPack.Core/Core/Acceleration/LuminPackBurst.", StringComparison.Ordinal))
+            return;
+
+        foreach (var token in syntax.DescendantTokens())
+        {
+            if (token.Kind() is not (SyntaxKind.UnsafeKeyword or SyntaxKind.FixedKeyword) &&
+                !(token.IsKind(SyntaxKind.AsteriskToken) && token.Parent is PointerTypeSyntax or FunctionPointerTypeSyntax))
+                continue;
+
+            var declaration = token.Parent?.FirstAncestorOrSelf<MethodDeclarationSyntax>();
+            if (path.StartsWith("tests/LuminPack.Tests/NativeHooks/", StringComparison.Ordinal) &&
+                (token.Parent is ClassDeclarationSyntax || declaration?.AttributeLists.SelectMany(list => list.Attributes)
+                    .Any(attribute => attribute.Name.ToString().EndsWith("UnmanagedCallersOnly", StringComparison.Ordinal)) == true))
+                continue;
+            string? method = declaration?.Identifier.ValueText;
+            if ((path, method) is
+                ("src/core/LuminPack.Core/Internal/Utf8Runs.cs", "MatchesTriplesArm64" or "WriteTriplesArm64" or "DecodeTriplesArm64") or
+                ("src/core/LuminPack.Core/Utility/Memory/Simd/LuminPackMarshal.Copy.cs", "CopyStreamingBlock") or
+                // The Burst projector parses these native entry points with its own target symbols.
+                ("src/core/LuminPack.Core/Internal/Utf8Latin1Transcoder.cs", "EncodePrefix") or
+                ("src/core/LuminPack.Core/Utility/Text/StringSerializer.cs", "SerializeAsUtf8Slow" or "TranscodeToUtf8") or
+                ("src/core/LuminPack.Core/Cryptography/ChaCha20.cs", "Block" or "Block2" or "Block4") or
+                ("src/core/LuminPack.Core/Cryptography/LuminChaCha20Poly1305.cs", "XorKeystream"))
+                continue;
+            failures.Add($"{path}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: Use ref and Unsafe without pointer syntax.");
+        }
     }
 
     /// <summary>Rejects generic binary dispatch through option metadata outside its declared owners.</summary>

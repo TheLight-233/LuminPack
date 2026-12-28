@@ -175,6 +175,10 @@ dotnet run --project tools/LuminPack.JsonPerformanceProbe -c Release -- .tmp/yyb
 
 ## 源码规范
 
+- 二进制标量读写统一使用 `LuminPackReader.Read<T>(ref source)` 和 `LuminPackWriter.Write(ref destination, value)`，禁止直接调用 `BinaryPrimitives` 的读写方法。读取前校验完整范围，写入前预留空间。用 `LuminPackEndian` 或字节反转保留协议规定的字节序。
+- 判断平台位宽统一使用 `Unsafe.SizeOf<IntPtr>()`。已验证范围的循环优先使用托管 `ref` 和 `Unsafe.Add`，尽量避免数组和 Span 下标访问。若下标访问承担必要的边界检查，应保留检查。引用不得超出存储的有效期。
+- 维护中的 C# 及生成的 C# 禁止指针语法、`fixed` 和 `unsafe` 上下文。仅原生 ABI 边界（含 Burst 投影及互操作测试）和只接受指针的 SIMD 指令可例外。将这些操作限制在边界内，其余代码使用托管引用。
+
 - 遵循 `.editorconfig`：4 空格缩进，UTF-8。
 - 代码、注释、XML 文档、诊断、测试和维护文档使用英文。README 和 `*.cn.md` 中文版是例外。测试中的多语言字符串用 Unicode 转义书写。
 - 维护的源码中每个方法、构造函数、运算符和转换都要有 XML 文档，包括摘要、参数、类型参数和返回值。注释写在特性之前。生成代码仅为可直接调用的 `LuminPackSerializer` API 和门面类型生成文档；内部根方法、转发方法及辅助声明省略 XML，并屏蔽 CS1591。
